@@ -2,3 +2,4 @@
 .swival
 .zig-cache
 zig-out
+build
