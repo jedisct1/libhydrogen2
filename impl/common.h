@@ -1,0 +1,85 @@
+#if !HYDRO_INTERNAL_STRICT_C99 && (defined(__GNUC__) || defined(__clang__))
+#    define HYDRO_INTERNAL_GNUC 1
+#else
+#    define HYDRO_INTERNAL_GNUC 0
+#endif
+
+/* Without this, large buffers of different functions end up in the same stack frame. */
+#if defined(__GNUC__) || defined(__clang__)
+#    define HYDRO_INTERNAL_NOINLINE __attribute__((noinline))
+#else
+#    define HYDRO_INTERNAL_NOINLINE
+#endif
+
+#define HYDRO_INTERNAL_STATIC_ASSERT(NAME, COND) \
+    typedef char hydro_internal_assert_##NAME[(COND) ? 1 : -1]
+
+HYDRO_INTERNAL_STATIC_ASSERT(bytes, CHAR_BIT == 8);
+HYDRO_INTERNAL_STATIC_ASSERT(twos_complement, (-1 & 3) == 3);
+HYDRO_INTERNAL_STATIC_ASSERT(int_size, UINT_MAX == 0xffffU || UINT_MAX == 0xffffffffU);
+HYDRO_INTERNAL_STATIC_ASSERT(size_t_size, SIZE_MAX <= UINT64_MAX);
+/* Labels are hashed, so they have to be ASCII. */
+HYDRO_INTERNAL_STATIC_ASSERT(ascii, '0' == 0x30 && '_' == 0x5f && 'a' == 0x61 && 'z' == 0x7a);
+
+static void
+hydro_internal_abort(void)
+{
+    abort();
+    for (;;) {
+    }
+}
+
+#define HYDRO_INTERNAL_MISUSE_ABORT(CODE) hydro_internal_abort()
+
+static inline uint8_t *
+hydro_internal_out(void *p, size_t len)
+{
+    static uint8_t nothing[1]; /* Never written to */
+
+    if (p == NULL || len == 0) {
+        return nothing;
+    }
+    return (uint8_t *) p;
+}
+
+static inline void
+hydro_internal_memset(uint8_t *dst, uint8_t c, size_t len)
+{
+    if (len == 0) {
+        return;
+    }
+#if HYDRO_INTERNAL_HOSTED
+    memset(dst, c, len);
+#else
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        dst[i] = c;
+    }
+#endif
+}
+
+/* Without this, compilers remove writes to memory that is never read again. */
+#if HYDRO_INTERNAL_GNUC
+#    define HYDRO_INTERNAL_KEEP(P)                                     \
+        do {                                                           \
+            __asm__ __volatile__("" : : "r"((size_t) (P)) : "memory"); \
+        } while (0)
+#endif
+
+static HYDRO_INTERNAL_NOINLINE void
+hydro_internal_wipe(uint8_t *buf, size_t len)
+{
+#ifdef HYDRO_INTERNAL_KEEP
+    hydro_internal_memset(buf, 0, len);
+    HYDRO_INTERNAL_KEEP(buf);
+#else
+    volatile uint8_t *volatile hidden = buf; /* The compiler can't know what this points to */
+    volatile uint8_t          *p      = hidden;
+    size_t                     i;
+
+    for (i = 0; i < len; i++) {
+        p[i] = 0;
+    }
+#endif
+}

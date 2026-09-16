@@ -1,0 +1,22 @@
+/* System headers hide some functions in C99 mode without this. */
+#if !defined(HYDRO_STRICT_C99)
+#    ifndef _DEFAULT_SOURCE
+#        define _DEFAULT_SOURCE 1
+#    endif
+#    ifndef _DARWIN_C_SOURCE
+#        define _DARWIN_C_SOURCE 1
+#    endif
+#endif
+
+#include "hydrogen.h"
+
+#if !HYDRO_INTERNAL_STRICT_C99 && defined(__STDC_HOSTED__) && (__STDC_HOSTED__ == 1)
+#    define HYDRO_INTERNAL_HOSTED 1
+#    include <stdlib.h>
+#    include <string.h>
+#else
+#    define HYDRO_INTERNAL_HOSTED 0
+#endif
+
+#include "impl/common.h"
+#include "impl/utils.h"

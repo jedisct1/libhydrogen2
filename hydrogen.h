@@ -1,0 +1,39 @@
+#ifndef HYDROGEN_H
+#define HYDROGEN_H
+
+
+/* ------------------------------------------------------------------------ */
+
+#include <limits.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h> /* Exact-width uint8_t, uint16_t, uint32_t, uint64_t */
+
+#if CHAR_BIT != 8
+#error "libhydrogen v2 requires 8-bit bytes (CHAR_BIT == 8)"
+#endif
+
+/* Strict C99 builds use nothing but these four headers and portable code.
+ * That's the case with -DHYDRO_STRICT_C99, and in freestanding builds without -DHYDRO_PLATFORM_EXTENSIONS. */
+#if defined(HYDRO_STRICT_C99) || \
+    ((!defined(__STDC_HOSTED__) || (__STDC_HOSTED__ == 0)) && \
+     !defined(HYDRO_PLATFORM_EXTENSIONS))
+#define HYDRO_INTERNAL_STRICT_C99 1
+#else
+#define HYDRO_INTERNAL_STRICT_C99 0
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+
+/* ------------------------------------------------------------------------ */
+
+void  hydro_memzero(void *pnt, size_t len);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* HYDROGEN_H */
