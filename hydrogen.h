@@ -23,6 +23,12 @@
 #define HYDRO_INTERNAL_STRICT_C99 0
 #endif
 
+#if !HYDRO_INTERNAL_STRICT_C99 && (defined(__clang__) || defined(__GNUC__))
+#define HYDRO_WARN_UNUSED_RESULT __attribute__((warn_unused_result))
+#else
+#define HYDRO_WARN_UNUSED_RESULT
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -31,6 +37,8 @@ extern "C" {
 /* ------------------------------------------------------------------------ */
 
 void  hydro_memzero(void *pnt, size_t len);
+
+bool  hydro_equal(const void *b1_, const void *b2_, size_t len) HYDRO_WARN_UNUSED_RESULT;
 
 #ifdef __cplusplus
 }

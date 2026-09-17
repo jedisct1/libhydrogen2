@@ -31,6 +31,18 @@ hydro_internal_abort(void)
 
 #define HYDRO_INTERNAL_MISUSE_ABORT(CODE) hydro_internal_abort()
 
+/* Applications can use NULL for empty buffers. These never return NULL. */
+static inline const uint8_t *
+hydro_internal_in(const void *p, size_t len)
+{
+    static const uint8_t nothing[1] = { 0 };
+
+    if (p == NULL || len == 0) {
+        return nothing;
+    }
+    return (const uint8_t *) p;
+}
+
 static inline uint8_t *
 hydro_internal_out(void *p, size_t len)
 {
@@ -82,4 +94,23 @@ hydro_internal_wipe(uint8_t *buf, size_t len)
         p[i] = 0;
     }
 #endif
+}
+
+/*
+ * Always zero, but the compiler doesn't know it.
+ * Compilers recognize masks, and can replace them with branches. Making this a part of the computation hides them.
+ * Read it once, before a loop, and not at every iteration.
+ */
+static const volatile uint32_t hydro_internal_optblocker = 0;
+
+static HYDRO_INTERNAL_NOINLINE uint32_t
+hydro_internal_ct_equal(const uint8_t *a, const uint8_t *b, size_t len)
+{
+    uint32_t d = hydro_internal_optblocker;
+    size_t   i;
+
+    for (i = 0; i < len; i++) {
+        d |= (uint32_t) (a[i] ^ b[i]);
+    }
+    return (d - 1U) >> 31;
 }
