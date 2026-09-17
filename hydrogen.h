@@ -42,6 +42,14 @@ bool  hydro_equal(const void *b1_, const void *b2_, size_t len) HYDRO_WARN_UNUSE
 
 char *hydro_bin2hex(char *hex, size_t hex_maxlen, const uint8_t *bin, size_t bin_len);
 
+int   hydro_hex2bin(uint8_t     *bin,
+                    size_t       bin_maxlen,
+                    const char  *hex,
+                    size_t       hex_len,
+                    const char  *ignore,
+                    const char **hex_end_p)
+    HYDRO_WARN_UNUSED_RESULT;
+
 #ifdef __cplusplus
 }
 #endif

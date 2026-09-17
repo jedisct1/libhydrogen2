@@ -54,3 +54,93 @@ hydro_bin2hex(char *hex, size_t hex_maxlen, const uint8_t *bin, size_t bin_len)
 
     return hex;
 }
+
+/* Returns more than 15 if this is not a digit. */
+static inline uint32_t
+hydro_internal_hex_value(uint8_t c, uint32_t zero)
+{
+    const uint32_t digit     = (c ^ zero) ^ 0x30U;
+    const uint32_t alpha     = (((c ^ zero) | 0x20U) ^ 0x60U) - 1U;
+    const uint32_t digit_bad = (9U - digit) >> 8;
+    const uint32_t alpha_bad = ((5U - alpha) | alpha) >> 8;
+
+    return (digit | digit_bad) & ((alpha + 10U) | alpha_bad);
+}
+
+static bool
+hydro_internal_is_ignored(const char *ignore, uint8_t c)
+{
+    if (ignore == NULL || c == 0) {
+        return false;
+    }
+    for (; *ignore != 0; ignore++) {
+        if ((uint8_t) *ignore == c) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Returns the number of bytes, or -1. `*end` is where it stopped in `hex`. */
+static int
+hydro_internal_hex2bin(uint8_t *bin, size_t bin_maxlen, const uint8_t *hex, size_t hex_len,
+                       const char *ignore, size_t *end)
+{
+    const uint32_t zero    = hydro_internal_optblocker;
+    size_t         bin_pos = 0;
+    size_t         pos     = 0;
+    uint32_t       hi, lo;
+    bool           ok = true;
+
+    while (pos < hex_len) {
+        hi = hydro_internal_hex_value(hex[pos], zero);
+        if (hi > 15U) {
+            if (!hydro_internal_is_ignored(ignore, hex[pos])) {
+                break;
+            }
+            pos++;
+            continue;
+        }
+        lo = pos + 1 < hex_len ? hydro_internal_hex_value(hex[pos + 1], zero) : 0xffffffffU;
+        if (lo > 15U || bin_pos >= bin_maxlen || bin_pos >= (size_t) INT_MAX) {
+            ok = false;
+            break;
+        }
+        bin[bin_pos++] = (uint8_t) ((hi << 4) | lo);
+        pos += 2;
+    }
+    *end = pos;
+    if (!ok) {
+        hydro_internal_memset(bin, 0, bin_pos);
+        return -1;
+    }
+    return (int) bin_pos;
+}
+
+int
+hydro_hex2bin(uint8_t *bin, size_t bin_maxlen, const char *hex, size_t hex_len, const char *ignore,
+              const char **hex_end_p)
+{
+    const uint8_t *in;
+    uint8_t       *out;
+    size_t         end;
+    int            bin_len;
+
+    if ((bin == NULL && bin_maxlen > 0) || (hex == NULL && hex_len > 0)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    in      = hydro_internal_in(hex, hex_len);
+    out     = hydro_internal_out(bin, bin_maxlen);
+    bin_len = hydro_internal_hex2bin(out, bin_maxlen, in, hex_len, ignore, &end);
+    if (hex_end_p == NULL && bin_len >= 0 && end != hex_len) {
+        hydro_internal_memset(out, 0, (size_t) bin_len);
+        return -1;
+    }
+    if (hex_end_p != NULL) {
+        *hex_end_p = NULL;
+        if (bin_len >= 0) {
+            *hex_end_p = end == 0 ? hex : (const char *) (in + end);
+        }
+    }
+    return bin_len;
+}

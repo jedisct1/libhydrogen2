@@ -29,6 +29,7 @@ hydro_internal_abort(void)
     }
 }
 
+#define HYDRO_INTERNAL_MISUSE(CODE)       (-1)
 #define HYDRO_INTERNAL_MISUSE_ABORT(CODE) hydro_internal_abort()
 
 /* Applications can use NULL for empty buffers. These never return NULL. */
