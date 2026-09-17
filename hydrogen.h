@@ -40,6 +40,8 @@ void  hydro_memzero(void *pnt, size_t len);
 
 bool  hydro_equal(const void *b1_, const void *b2_, size_t len) HYDRO_WARN_UNUSED_RESULT;
 
+char *hydro_bin2hex(char *hex, size_t hex_maxlen, const uint8_t *bin, size_t bin_len);
+
 #ifdef __cplusplus
 }
 #endif
