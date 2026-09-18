@@ -104,6 +104,13 @@ hydro_internal_wipe(uint8_t *buf, size_t len)
  */
 static const volatile uint32_t hydro_internal_optblocker = 0;
 
+/* 0xffffffff if x != 0, 0 otherwise. `zero` comes from hydro_internal_optblocker. */
+static inline uint32_t
+hydro_internal_ct_nonzero_mask(uint32_t x, uint32_t zero)
+{
+    return (uint32_t) 0U - (((x | (zero - x)) >> 31) ^ zero);
+}
+
 static HYDRO_INTERNAL_NOINLINE uint32_t
 hydro_internal_ct_equal(const uint8_t *a, const uint8_t *b, size_t len)
 {

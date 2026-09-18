@@ -50,6 +50,15 @@ int   hydro_hex2bin(uint8_t     *bin,
                     const char **hex_end_p)
     HYDRO_WARN_UNUSED_RESULT;
 
+int   hydro_pad(unsigned char *buf,
+                size_t         unpadded_buflen,
+                size_t         blocksize,
+                size_t         max_buflen) HYDRO_WARN_UNUSED_RESULT;
+
+int   hydro_unpad(const unsigned char *buf,
+                  size_t               padded_buflen,
+                  size_t               blocksize) HYDRO_WARN_UNUSED_RESULT;
+
 #ifdef __cplusplus
 }
 #endif

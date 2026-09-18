@@ -144,3 +144,68 @@ hydro_hex2bin(uint8_t *bin, size_t bin_maxlen, const char *hex, size_t hex_len, 
     }
     return bin_len;
 }
+
+/* This writes the whole block, to hide where the padding starts. */
+int
+hydro_pad(unsigned char *buf, size_t unpadded_buflen, size_t blocksize, size_t max_buflen)
+{
+    const uint32_t zero = hydro_internal_optblocker;
+    uint8_t       *block;
+    size_t         pad_len;
+    size_t         len;
+    size_t         i;
+    uint32_t       is_first;
+    uint32_t       mask = 0U;
+
+    if (buf == NULL || blocksize == 0) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    /* The length can be a secret, and the time a division takes depends on it. */
+    if ((blocksize & (blocksize - 1)) == 0) {
+        pad_len = blocksize - (unpadded_buflen & (blocksize - 1));
+    } else {
+        pad_len = blocksize - unpadded_buflen % blocksize;
+    }
+    if (unpadded_buflen > max_buflen || pad_len > max_buflen - unpadded_buflen ||
+        unpadded_buflen > (size_t) INT_MAX || pad_len > (size_t) INT_MAX - unpadded_buflen) {
+        return HYDRO_INTERNAL_MISUSE(BAD_LENGTH);
+    }
+    len   = unpadded_buflen + pad_len;
+    block = &hydro_internal_out(buf, len)[len - blocksize];
+    for (i = blocksize; i > 0; i--) {
+        is_first =
+            ~hydro_internal_ct_nonzero_mask((uint32_t) ((blocksize - i) ^ (pad_len - 1)), zero);
+        block[i - 1] = (uint8_t) ((block[i - 1] & mask) | (0x80U & is_first));
+        mask |= is_first;
+    }
+    return (int) len;
+}
+
+int
+hydro_unpad(const unsigned char *buf, size_t padded_buflen, size_t blocksize)
+{
+    const uint32_t zero = hydro_internal_optblocker;
+    const uint32_t one  = 1U ^ zero;
+    const uint8_t *block;
+    size_t         i;
+    uint32_t       seen  = zero;
+    uint32_t       zeros = 0U;
+    uint32_t       valid = 0U;
+
+    if (buf == NULL || blocksize == 0) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (padded_buflen < blocksize || padded_buflen % blocksize != 0 ||
+        padded_buflen > (size_t) INT_MAX) {
+        return -1;
+    }
+    block = &hydro_internal_in(buf, padded_buflen)[padded_buflen - blocksize];
+    for (i = blocksize; i > 0; i--) {
+        seen |= block[i - 1];
+        zeros += ((seen - 1U) >> 8) & one;
+        valid |= (seen ^ 0x80U) - 1U;
+    }
+    valid = 0U - ((valid >> 8) & one);
+
+    return (int) (((uint32_t) padded_buflen - zeros) & valid) - 1;
+}
