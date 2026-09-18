@@ -13,7 +13,7 @@
 #error "libhydrogen v2 requires 8-bit bytes (CHAR_BIT == 8)"
 #endif
 
-/* Strict C99 builds use nothing but these four headers and portable code.
+/* Strict C99 builds use nothing but these four headers and portable code, and the application provides the abort handler.
  * That's the case with -DHYDRO_STRICT_C99, and in freestanding builds without -DHYDRO_PLATFORM_EXTENSIONS. */
 #if defined(HYDRO_STRICT_C99) || \
     ((!defined(__STDC_HOSTED__) || (__STDC_HOSTED__ == 0)) && \
@@ -29,8 +29,24 @@
 #define HYDRO_WARN_UNUSED_RESULT
 #endif
 
+#if defined(HYDRO_CUSTOM_ABORT) && defined(HYDRO_ABORT)
+#error "HYDRO_CUSTOM_ABORT and HYDRO_ABORT are mutually exclusive"
+#endif
+
+#if (HYDRO_INTERNAL_STRICT_C99 || !defined(__STDC_HOSTED__) || (__STDC_HOSTED__ == 0)) && \
+    !defined(HYDRO_CUSTOM_ABORT) && !defined(HYDRO_ABORT)
+#error "No abort handler: define HYDRO_ABORT() or build with -DHYDRO_CUSTOM_ABORT"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
+#endif
+
+
+/* ------------------------------------------------------------------------ */
+
+#ifdef HYDRO_CUSTOM_ABORT
+void  hydro_custom_abort(void);
 #endif
 
 

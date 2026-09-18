@@ -24,7 +24,13 @@ HYDRO_INTERNAL_STATIC_ASSERT(ascii, '0' == 0x30 && '_' == 0x5f && 'a' == 0x61 &&
 static void
 hydro_internal_abort(void)
 {
+#if defined(HYDRO_CUSTOM_ABORT)
+    hydro_custom_abort();
+#elif defined(HYDRO_ABORT)
+    HYDRO_ABORT();
+#else
     abort();
+#endif
     for (;;) {
     }
 }
