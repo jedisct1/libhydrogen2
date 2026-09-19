@@ -88,6 +88,29 @@ unwatch(void)
     }
 }
 
+static uint8_t *
+expected_memory(const void *mem, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < watched_count; i++) {
+        const watched  *w      = &watched_memory[i];
+        const uintptr_t offset = (uintptr_t) mem - (uintptr_t) w->mem;
+
+        if (offset <= w->len && len <= w->len - offset) {
+            return &w->expected[offset];
+        }
+    }
+    fprintf(stderr, "expected_memory() needs watch()\n");
+    exit(1);
+}
+
+static void
+expect_zeros(const void *mem, size_t len)
+{
+    memset(expected_memory(mem, len), 0, len);
+}
+
 static bool
 restore_watched(void)
 {

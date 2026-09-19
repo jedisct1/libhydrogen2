@@ -127,8 +127,14 @@ check_with_memory(bool ok, int misuse, const char *what, const char *file, int l
 
 #define CHECK(COND) check(COND, NO_MISUSE, #COND, __FILE__, __LINE__)
 
+#define CHECK_RETURNS(RET, CALL) \
+    check_with_memory((CALL) == (RET), NO_MISUSE, #CALL " == " #RET, __FILE__, __LINE__)
+
 #define CHECK_MISUSE(CODE, CALL) \
     check_with_memory((CALL) == -1, CODE, #CALL " == -1", __FILE__, __LINE__)
+
+/* For the size of received data, that isn't a misuse. */
+#define CHECK_REFUSED(CALL) CHECK_MISUSE(NO_MISUSE, CALL)
 
 /* Aborts are caught with longjmp() if the library lets us do it, and in a child process if not. */
 #ifdef HYDRO_CUSTOM_ABORT
@@ -357,6 +363,72 @@ test_hex2bin(void)
 }
 
 static void
+test_pad(void)
+{
+    uint8_t buf[200], original[200];
+    size_t  blocksize, len, padded_len;
+
+    fill(original, sizeof original);
+    for (blocksize = 1; blocksize <= 40; blocksize++) {
+        for (len = 0; len <= 100; len++) {
+            set_context("blocksize=%zu len=%zu", blocksize, len);
+            padded_len = (len / blocksize + 1) * blocksize;
+            memcpy(buf, original, sizeof buf);
+            watch(buf, sizeof buf);
+            CHECK_MISUSE(BAD_LENGTH, hydro_pad(buf, len, blocksize, padded_len - 1));
+            if (len > 0) {
+                CHECK_MISUSE(BAD_LENGTH, hydro_pad(buf, len, blocksize, len - 1));
+            }
+            expect_zeros(&buf[len], padded_len - len);
+            *expected_memory(&buf[len], 1) = 0x80;
+            CHECK_RETURNS((int) padded_len, hydro_pad(buf, len, blocksize, padded_len));
+            unwatch();
+            CHECK(hydro_pad(buf, len, blocksize, sizeof buf) == (int) padded_len);
+            CHECK(hydro_unpad(buf, padded_len, blocksize) == (int) len);
+        }
+    }
+    set_context("arguments");
+    watch_output(buf, sizeof buf);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pad(NULL, 0, 16, 16));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pad(buf, 0, 0, 16));
+    CHECK_MISUSE(BAD_LENGTH, hydro_pad(buf, 0, SIZE_MAX, SIZE_MAX));
+    CHECK_MISUSE(BAD_LENGTH, hydro_pad(buf, 0, (size_t) INT_MAX + 1, SIZE_MAX));
+    CHECK_MISUSE(BAD_LENGTH, hydro_pad(buf, INT_MAX, 1, SIZE_MAX));
+    CHECK_MISUSE(BAD_LENGTH, hydro_pad(buf, SIZE_MAX, 16, SIZE_MAX));
+}
+
+static void
+test_unpad(void)
+{
+    static const uint8_t values[] = { 0, 0, 0, 0x80, 0x80, 0x01, 0x81, 0x7f, 0xff };
+    uint8_t              buf[160];
+    size_t               blocksize, len, pos;
+    size_t               i;
+
+    for (i = 0; i < 100000; i++) {
+        blocksize = 1 + prng_below(40);
+        len       = blocksize * (1 + prng_below(sizeof buf / blocksize));
+        memset(buf, 0, sizeof buf);
+        if (prng_below(10) > 0) {
+            buf[len - 1 - prng_below(len)] = values[prng_below(COUNT(values))];
+            buf[len - 1 - prng_below(len)] = values[prng_below(COUNT(values))];
+        }
+        set_context("i=%zu blocksize=%zu len=%zu", i, blocksize, len);
+        for (pos = len; pos > len - blocksize && buf[pos - 1] == 0; pos--) {
+        }
+        CHECK(hydro_unpad(buf, len, blocksize) ==
+              (pos > len - blocksize && buf[pos - 1] == 0x80 ? (int) pos - 1 : -1));
+    }
+    set_context("arguments");
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_unpad(NULL, 16, 16));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_unpad(buf, 16, 0));
+    CHECK_REFUSED(hydro_unpad(buf, 0, 16));
+    CHECK_REFUSED(hydro_unpad(buf, 15, 16));
+    CHECK_REFUSED(hydro_unpad(buf, 17, 16));
+    CHECK_REFUSED(hydro_unpad(buf, (size_t) INT_MAX + 1, 1));
+}
+
+static void
 test_equal(void)
 {
     uint8_t a[40], b[40];
@@ -414,6 +486,8 @@ typedef struct test_case {
 static const test_case tests[] = {
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
+    { "pad", test_pad },
+    { "unpad", test_unpad },
     { "equal", test_equal },
     { "memzero", test_memzero },
 };
