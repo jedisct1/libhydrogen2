@@ -1,0 +1,87 @@
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define COUNT(ARRAY) (sizeof(ARRAY) / sizeof *(ARRAY))
+
+#define FILLER 0xa5
+
+static int misuse_calls;
+static int misuse_code;
+
+#ifdef HYDRO_DEBUG_MISUSE
+void
+hydro_debug_misuse(hydro_misuse code)
+{
+    misuse_calls++;
+    misuse_code = (int) code;
+}
+#endif
+
+static void *
+allocate(size_t len)
+{
+    void *mem = malloc(len > 0 ? len : 1);
+
+    if (mem == NULL) {
+        perror("malloc");
+        exit(1);
+    }
+    return mem;
+}
+
+static bool
+is_filled(const void *mem, uint8_t c, size_t len)
+{
+    const uint8_t *bytes = mem;
+    size_t         i;
+
+    for (i = 0; i < len; i++) {
+        if (bytes[i] != c) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+ * Memory that the next call must not change, unless expected_memory() says what it becomes.
+ * restore_watched() puts back the initial content.
+ */
+typedef struct watched {
+    uint8_t *mem;
+    uint8_t *before;
+    uint8_t *expected;
+    size_t   len;
+} watched;
+
+static watched watched_memory[8];
+static size_t  watched_count;
+
+static void
+unwatch(void)
+{
+    while (watched_count > 0) {
+        watched_count--;
+        free(watched_memory[watched_count].before);
+        free(watched_memory[watched_count].expected);
+    }
+}
+
+static bool
+restore_watched(void)
+{
+    bool   ok = true;
+    size_t i;
+
+    for (i = 0; i < watched_count; i++) {
+        watched *w = &watched_memory[i];
+
+        ok = memcmp(w->mem, w->expected, w->len) == 0 && ok;
+        memcpy(w->mem, w->before, w->len);
+        memcpy(w->expected, w->before, w->len);
+    }
+    return ok;
+}
