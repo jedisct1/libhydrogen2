@@ -35,8 +35,21 @@ hydro_internal_abort(void)
     }
 }
 
-#define HYDRO_INTERNAL_MISUSE(CODE)       (-1)
-#define HYDRO_INTERNAL_MISUSE_ABORT(CODE) hydro_internal_abort()
+#ifdef HYDRO_DEBUG_MISUSE
+static int
+hydro_internal_misuse(hydro_misuse code)
+{
+    hydro_debug_misuse(code);
+    return -1;
+}
+
+#    define HYDRO_INTERNAL_MISUSE(CODE) hydro_internal_misuse(HYDRO_MISUSE_##CODE)
+#    define HYDRO_INTERNAL_MISUSE_ABORT(CODE) \
+        ((void) hydro_internal_misuse(HYDRO_MISUSE_##CODE), hydro_internal_abort())
+#else
+#    define HYDRO_INTERNAL_MISUSE(CODE)       (-1)
+#    define HYDRO_INTERNAL_MISUSE_ABORT(CODE) hydro_internal_abort()
+#endif
 
 /* Applications can use NULL for empty buffers. These never return NULL. */
 static inline const uint8_t *

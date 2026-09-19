@@ -49,6 +49,16 @@ extern "C" {
 void  hydro_custom_abort(void);
 #endif
 
+#ifdef HYDRO_DEBUG_MISUSE
+typedef enum hydro_misuse {
+    HYDRO_MISUSE_BAD_ARGUMENT = 1,
+    HYDRO_MISUSE_BAD_LENGTH   = 2,
+    HYDRO_MISUSE_BAD_STATE    = 3
+} hydro_misuse;
+
+void  hydro_debug_misuse(hydro_misuse code);
+#endif
+
 
 /* ------------------------------------------------------------------------ */
 
