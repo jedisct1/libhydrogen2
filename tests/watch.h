@@ -61,6 +61,24 @@ static watched watched_memory[8];
 static size_t  watched_count;
 
 static void
+watch(void *mem, size_t len)
+{
+    watched *w = &watched_memory[watched_count];
+
+    if (watched_count == COUNT(watched_memory)) {
+        fprintf(stderr, "Too many calls to watch()\n");
+        exit(1);
+    }
+    watched_count++;
+    w->mem      = mem;
+    w->before   = allocate(len);
+    w->expected = allocate(len);
+    w->len      = len;
+    memcpy(w->before, mem, len);
+    memcpy(w->expected, mem, len);
+}
+
+static void
 unwatch(void)
 {
     while (watched_count > 0) {

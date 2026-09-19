@@ -81,6 +81,13 @@ guards_ok(const uint8_t *buf, size_t len)
            is_filled(&buf[len], FILLER, GUARDBYTES);
 }
 
+static void
+watch_output(void *mem, size_t len)
+{
+    memset(mem, FILLER, len);
+    watch(mem, len);
+}
+
 enum {
     UNSPECIFIED = -1,
     NO_MISUSE   = 0,
@@ -119,6 +126,9 @@ check_with_memory(bool ok, int misuse, const char *what, const char *file, int l
 }
 
 #define CHECK(COND) check(COND, NO_MISUSE, #COND, __FILE__, __LINE__)
+
+#define CHECK_MISUSE(CODE, CALL) \
+    check_with_memory((CALL) == -1, CODE, #CALL " == -1", __FILE__, __LINE__)
 
 /* Aborts are caught with longjmp() if the library lets us do it, and in a child process if not. */
 #ifdef HYDRO_CUSTOM_ABORT
@@ -202,6 +212,12 @@ prng(void)
     return z ^ (z >> 31);
 }
 
+static size_t
+prng_below(size_t bound)
+{
+    return (size_t) (prng() % bound);
+}
+
 static void
 fill(void *mem, size_t len)
 {
@@ -211,6 +227,133 @@ fill(void *mem, size_t len)
     for (i = 0; i < len; i++) {
         bytes[i] = (uint8_t) prng();
     }
+}
+
+static void
+test_bin2hex(void)
+{
+    uint8_t bin[256];
+    char    hex[2 * sizeof bin + 2];
+    char    expected[2 * sizeof bin + 1];
+    size_t  len;
+    size_t  i;
+
+    for (i = 0; i < sizeof bin; i++) {
+        bin[i] = (uint8_t) i;
+        snprintf(&expected[2 * i], 3, "%02x", (unsigned int) i);
+    }
+    for (len = 0; len <= sizeof bin; len++) {
+        set_context("bin_len=%zu", len);
+        memset(hex, FILLER, sizeof hex);
+        CHECK(hydro_bin2hex(hex, 2 * len + 1, len > 0 ? bin : NULL, len) == hex);
+        CHECK(memcmp(hex, expected, 2 * len) == 0 && hex[2 * len] == 0);
+        CHECK(is_filled(&hex[2 * len + 1], FILLER, sizeof hex - 2 * len - 1));
+    }
+    watch_output(hex, sizeof hex);
+    CHECK_ABORTS(BAD_ARGUMENT, (void) hydro_bin2hex(NULL, 9, bin, 4));
+    CHECK_ABORTS(BAD_ARGUMENT, (void) hydro_bin2hex(hex, 9, NULL, 4));
+    CHECK_ABORTS(BAD_LENGTH, (void) hydro_bin2hex(hex, 8, bin, 4));
+    CHECK_ABORTS(BAD_LENGTH, (void) hydro_bin2hex(hex, 0, bin, 0));
+    len = SIZE_MAX; /* The compiler must not see that `hex` is smaller. */
+    CHECK_ABORTS(BAD_LENGTH, (void) hydro_bin2hex(hex, len - 1, bin, SIZE_MAX / 2));
+    CHECK_ABORTS(BAD_LENGTH, (void) hydro_bin2hex(hex, len, bin, SIZE_MAX / 2 + 1));
+}
+
+/* `count` is how many bytes were written, even if something is wrong after them. */
+static int
+naive_hex2bin(uint8_t *bin, size_t bin_maxlen, const char *hex, size_t hex_len, const char *ignore,
+              bool whole, size_t *end, size_t *count)
+{
+    char   digits[3] = { 0 };
+    size_t pos       = 0;
+
+    *count = 0;
+    while (pos < hex_len) {
+        if (!isxdigit((unsigned char) hex[pos])) {
+            if (ignore == NULL || hex[pos] == 0 || strchr(ignore, hex[pos]) == NULL) {
+                break;
+            }
+            pos++;
+            continue;
+        }
+        if (pos + 1 == hex_len || !isxdigit((unsigned char) hex[pos + 1]) || *count == bin_maxlen) {
+            return -1;
+        }
+        memcpy(digits, &hex[pos], 2);
+        bin[(*count)++] = (uint8_t) strtoul(digits, NULL, 16);
+        pos += 2;
+    }
+    *end = pos;
+
+    return whole && pos < hex_len ? -1 : (int) *count;
+}
+
+static void
+check_hex2bin(const char *hex, size_t hex_len, size_t bin_maxlen, const char *ignore)
+{
+    uint8_t     bin[64], expected[64];
+    const char *stop;
+    size_t      end, count;
+    int         whole;
+    int         ret;
+
+    for (whole = 0; whole < 2; whole++) {
+        memset(bin, FILLER, sizeof bin);
+        memset(expected, FILLER, sizeof expected);
+        ret = naive_hex2bin(expected, bin_maxlen, hex, hex_len, ignore, whole, &end, &count);
+        if (ret < 0) {
+            memset(expected, 0, count);
+        }
+        stop = "unset";
+        CHECK(hydro_hex2bin(bin, bin_maxlen, hex, hex_len, ignore, whole ? NULL : &stop) == ret);
+        CHECK(memcmp(bin, expected, sizeof bin) == 0);
+        CHECK(whole || stop == (ret < 0 ? NULL : &hex[end]));
+    }
+}
+
+static void
+test_hex2bin(void)
+{
+    static const char  alphabet[] = "0123456789abcdefABCDEF: \n/@G`g\xff";
+    static const char *ignored[]  = { NULL, "", ":", ": \n", "g/\xff", ":0aF" };
+    char               hex[40];
+    uint8_t            bin[8];
+    const char        *stop;
+    size_t             len, alphabet_len;
+    size_t             i, j;
+
+    for (i = 0; i < 65536; i++) {
+        hex[0] = (char) (i >> 8);
+        hex[1] = (char) (i & 0xff);
+        set_context("hex=%04x", (unsigned int) i);
+        check_hex2bin(hex, 2, 1, NULL);
+    }
+    for (i = 0; i < 100000; i++) {
+        len          = prng_below(sizeof hex + 1);
+        alphabet_len = i % 4 == 0 ? sizeof alphabet : i % 4 == 1 ? 25 : 22;
+        for (j = 0; j < len; j++) {
+            hex[j] = alphabet[prng_below(alphabet_len)];
+        }
+        for (j = 2; i % 2 == 1 && j < len; j += 3) {
+            hex[j] = ':';
+        }
+        set_context("i=%zu len=%zu", i, len);
+        check_hex2bin(hex, len, prng_below(4) == 0 ? prng_below(20) : 20 + prng_below(20),
+                      ignored[prng_below(COUNT(ignored))]);
+    }
+
+    set_context("empty buffers");
+    stop = "unset";
+    CHECK(hydro_hex2bin(bin, sizeof bin, NULL, 0, NULL, &stop) == 0 && stop == NULL);
+    CHECK(hydro_hex2bin(NULL, 0, NULL, 0, NULL, NULL) == 0);
+    CHECK(hydro_hex2bin(NULL, 0, "::", 2, ":", NULL) == 0);
+    CHECK(hydro_hex2bin(NULL, 0, "00", 2, NULL, NULL) == -1);
+
+    stop = hex;
+    watch_output(bin, sizeof bin);
+    watch(&stop, sizeof stop);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hex2bin(NULL, 1, "00", 2, NULL, &stop));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hex2bin(bin, sizeof bin, NULL, 2, NULL, &stop));
 }
 
 static void
@@ -269,6 +412,8 @@ typedef struct test_case {
 } test_case;
 
 static const test_case tests[] = {
+    { "bin2hex", test_bin2hex },
+    { "hex2bin", test_hex2bin },
     { "equal", test_equal },
     { "memzero", test_memzero },
 };
