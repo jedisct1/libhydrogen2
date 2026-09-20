@@ -70,6 +70,29 @@ void  hydro_debug_misuse(hydro_misuse code);
 
 /* ------------------------------------------------------------------------ */
 
+#if !defined(HYDRO_TAGBYTES) || (HYDRO_TAGBYTES) == 32
+#undef HYDRO_TAGBYTES
+#define HYDRO_TAGBYTES              32
+#define HYDRO_SUITE_ID              0x01
+#elif (HYDRO_TAGBYTES) == 24
+#undef HYDRO_TAGBYTES
+#define HYDRO_TAGBYTES              24
+#define HYDRO_SUITE_ID              0x02
+#elif (HYDRO_TAGBYTES) == 16
+#undef HYDRO_TAGBYTES
+#define HYDRO_TAGBYTES              16
+#define HYDRO_SUITE_ID              0x03
+#elif (HYDRO_TAGBYTES) == 8
+#undef HYDRO_TAGBYTES
+#define HYDRO_TAGBYTES              8
+#define HYDRO_SUITE_ID              0x04
+#else
+#error "HYDRO_TAGBYTES must be 8, 16, 24 or 32"
+#endif
+
+
+/* ------------------------------------------------------------------------ */
+
 void  hydro_memzero(void *pnt, size_t len);
 
 bool  hydro_equal(const void *b1_, const void *b2_, size_t len) HYDRO_WARN_UNUSED_RESULT;

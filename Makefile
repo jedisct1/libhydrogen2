@@ -2,6 +2,8 @@
 #
 #   make            static library
 #   make check      tests that run on this computer
+#
+# TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
 
 # make predefines CC.
 ifeq ($(origin CC),default)
@@ -9,10 +11,11 @@ CC = clang
 endif
 OPT     ?= -O2
 BUILD   ?= build
+TAGBYTES ?= 32
 
 WARN     = -std=c99 -Wall -Wextra -pedantic -Werror -Wno-unused-function
 CFLAGS  ?= $(OPT)
-PPFLAGS  = -I.
+PPFLAGS  = -I. -DHYDRO_TAGBYTES=$(TAGBYTES)
 ALL      = $(CFLAGS) $(PPFLAGS) $(WARN)
 LIBSRC   = hydrogen.c hydrogen.h $(wildcard impl/*.h impl/*/*.h) $(BUILD)/config
 TESTHDR  = $(wildcard tests/*.h tests/vectors/*.h)
