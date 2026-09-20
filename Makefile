@@ -16,6 +16,13 @@ TAGBYTES ?= 32
 WARN     = -std=c99 -Wall -Wextra -pedantic -Werror -Wno-unused-function
 CFLAGS  ?= $(OPT)
 PPFLAGS  = -I. -DHYDRO_TAGBYTES=$(TAGBYTES)
+# One word, and one of these values.
+ifneq ($(words $(TAGBYTES)) $(filter 8 16 24 32,$(TAGBYTES)),1 $(TAGBYTES))
+$(error TAGBYTES must be 8, 16, 24 or 32)
+endif
+ifneq ($(findstring HYDRO_TAGBYTES,$(CFLAGS)),)
+$(error Choose the tag length with TAGBYTES=n, not in CFLAGS)
+endif
 ALL      = $(CFLAGS) $(PPFLAGS) $(WARN)
 LIBSRC   = hydrogen.c hydrogen.h $(wildcard impl/*.h impl/*/*.h) $(BUILD)/config
 TESTHDR  = $(wildcard tests/*.h tests/vectors/*.h)
