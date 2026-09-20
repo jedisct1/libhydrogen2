@@ -20,3 +20,4 @@
 
 #include "impl/common.h"
 #include "impl/utils.h"
+#include "impl/keyring.h"

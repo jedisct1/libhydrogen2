@@ -120,6 +120,13 @@ hydro_internal_wipe(uint8_t *buf, size_t len)
 #endif
 }
 
+static inline uint32_t
+hydro_internal_load32_le(const uint8_t src[4])
+{
+    return (uint32_t) src[0] | ((uint32_t) src[1] << 8) | ((uint32_t) src[2] << 16) |
+           ((uint32_t) src[3] << 24);
+}
+
 /*
  * Always zero, but the compiler doesn't know it.
  * Compilers recognize masks, and can replace them with branches. Making this a part of the computation hides them.
