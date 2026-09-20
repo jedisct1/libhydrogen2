@@ -127,6 +127,15 @@ hydro_internal_load32_le(const uint8_t src[4])
            ((uint32_t) src[3] << 24);
 }
 
+static inline void
+hydro_internal_store32_le(uint8_t dst[4], uint32_t x)
+{
+    dst[0] = (uint8_t) x;
+    dst[1] = (uint8_t) (x >> 8);
+    dst[2] = (uint8_t) (x >> 16);
+    dst[3] = (uint8_t) (x >> 24);
+}
+
 /*
  * Always zero, but the compiler doesn't know it.
  * Compilers recognize masks, and can replace them with branches. Making this a part of the computation hides them.
