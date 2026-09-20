@@ -49,6 +49,14 @@ extern "C" {
 void  hydro_custom_abort(void);
 #endif
 
+#ifdef HYDRO_CUSTOM_MEMORY
+void *hydro_custom_memcpy(void *dst, const void *src, size_t n);
+
+void *hydro_custom_memmove(void *dst, const void *src, size_t n);
+
+void *hydro_custom_memset(void *dst, int c, size_t n);
+#endif
+
 #ifdef HYDRO_DEBUG_MISUSE
 typedef enum hydro_misuse {
     HYDRO_MISUSE_BAD_ARGUMENT = 1,

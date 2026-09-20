@@ -80,7 +80,11 @@ hydro_internal_memset(uint8_t *dst, uint8_t c, size_t len)
     if (len == 0) {
         return;
     }
-#if HYDRO_INTERNAL_HOSTED
+#if defined(HYDRO_CUSTOM_MEMORY)
+    hydro_custom_memset(dst, c, len);
+#elif defined(HYDRO_MEMSET)
+    HYDRO_MEMSET(dst, c, len);
+#elif HYDRO_INTERNAL_HOSTED
     memset(dst, c, len);
 #else
     size_t i;
