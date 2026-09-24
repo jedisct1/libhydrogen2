@@ -95,6 +95,16 @@ hydro_internal_memset(uint8_t *dst, uint8_t c, size_t len)
 #endif
 }
 
+static inline void
+hydro_internal_copy_lanes(uint64_t *dst, const uint64_t *src, size_t count)
+{
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        dst[i] = src[i];
+    }
+}
+
 /* Without this, compilers remove writes to memory that is never read again. */
 #if HYDRO_INTERNAL_GNUC
 #    define HYDRO_INTERNAL_KEEP(P)                                     \
@@ -134,6 +144,14 @@ hydro_internal_store32_le(uint8_t dst[4], uint32_t x)
     dst[1] = (uint8_t) (x >> 8);
     dst[2] = (uint8_t) (x >> 16);
     dst[3] = (uint8_t) (x >> 24);
+}
+
+static inline uint64_t
+hydro_internal_load64_le(const uint8_t src[8])
+{
+    return (uint64_t) src[0] | ((uint64_t) src[1] << 8) | ((uint64_t) src[2] << 16) |
+           ((uint64_t) src[3] << 24) | ((uint64_t) src[4] << 32) | ((uint64_t) src[5] << 40) |
+           ((uint64_t) src[6] << 48) | ((uint64_t) src[7] << 56);
 }
 
 /*
