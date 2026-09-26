@@ -121,3 +121,66 @@ hydro_internal_deck_absorb(uint64_t st[25], const uint8_t *in, size_t len, uint8
         hydro_internal_absorb_chunk(st, in, len, trailer);
     }
 }
+
+static void
+hydro_internal_counter_inner(uint64_t       inner[HYDRO_INTERNAL_INNERLANES],
+                             const uint64_t st_inner[HYDRO_INTERNAL_INNERLANES])
+{
+    hydro_internal_copy_lanes(inner, st_inner, HYDRO_INTERNAL_INNERLANES);
+    inner[0] ^= hydro_internal_trailer_lane(HYDRO_INTERNAL_TRAILER_COUNTER, true);
+}
+
+static void
+hydro_internal_counter_block(uint64_t st[25], const uint64_t inner[HYDRO_INTERNAL_INNERLANES],
+                             uint64_t index)
+{
+    int i;
+
+    st[0] = index;
+    for (i = 1; i < 16; i++) {
+        st[i] = 0;
+    }
+    hydro_internal_copy_lanes(&st[16], inner, HYDRO_INTERNAL_INNERLANES);
+    hydro_internal_keccak12(st);
+}
+
+/* `st` is only scratch space. */
+static void
+hydro_internal_xor_counter_blocks(uint8_t *buf, size_t len, uint64_t st[25],
+                                  const uint64_t inner[HYDRO_INTERNAL_INNERLANES], uint64_t index)
+{
+    size_t pos = 0;
+    size_t n;
+
+    while (pos < len) {
+        n = HYDRO_INTERNAL_MIN(len - pos, HYDRO_INTERNAL_BLOCKBYTES);
+        hydro_internal_counter_block(st, inner, index);
+        hydro_internal_xor_state(&buf[pos], n, st, 0);
+        pos += n;
+        index++;
+    }
+}
+
+/* Also wipes `st`. */
+static void
+hydro_internal_deck_xor_final(uint64_t st[25], uint8_t *buf, size_t len)
+{
+    const size_t n = HYDRO_INTERNAL_MIN(len, HYDRO_INTERNAL_BLOCKBYTES);
+    uint64_t     inner[HYDRO_INTERNAL_INNERLANES];
+
+    hydro_internal_xor_state(buf, n, st, 0);
+    if (n < len) {
+        hydro_internal_counter_inner(inner, &st[16]);
+        hydro_internal_xor_counter_blocks(&buf[n], len - n, st, inner, 1);
+        hydro_internal_wipe_lanes(inner, HYDRO_INTERNAL_INNERLANES);
+    }
+    hydro_internal_wipe_lanes(st, 25);
+}
+
+/* Also wipes `st`. */
+static void
+hydro_internal_deck_squeeze_final(uint64_t st[25], uint8_t *out, size_t len)
+{
+    hydro_internal_memset(out, 0, len);
+    hydro_internal_deck_xor_final(st, out, len);
+}
