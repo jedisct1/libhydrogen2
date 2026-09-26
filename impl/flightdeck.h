@@ -184,3 +184,23 @@ hydro_internal_deck_squeeze_final(uint64_t st[25], uint8_t *out, size_t len)
     hydro_internal_memset(out, 0, len);
     hydro_internal_deck_xor_final(st, out, len);
 }
+
+/* The key can be empty, and the block can have up to 8192 bytes. */
+static void
+hydro_internal_duplex_setup(uint64_t st[25], const uint8_t *key, size_t key_len,
+                            const uint8_t *block, size_t block_len, uint8_t trailer)
+{
+    hydro_internal_duplex_init(st, key, key_len);
+    hydro_internal_absorb_chunk(st, block, block_len, trailer);
+}
+
+/* The input can have up to 8192 bytes. */
+static void
+hydro_internal_prf(uint8_t *out, size_t out_len, const uint8_t *key, size_t key_len,
+                   const uint8_t *in, size_t in_len, uint8_t trailer)
+{
+    uint64_t st[25];
+
+    hydro_internal_duplex_setup(st, key, key_len, in, in_len, trailer);
+    hydro_internal_deck_squeeze_final(st, out, out_len);
+}
