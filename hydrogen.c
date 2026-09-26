@@ -22,4 +22,5 @@
 #include "impl/utils.h"
 #include "impl/keccak12.h"
 #include "impl/duplex.h"
+#include "impl/flightdeck.h"
 #include "impl/keyring.h"

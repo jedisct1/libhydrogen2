@@ -11,6 +11,8 @@
 #    define HYDRO_INTERNAL_NOINLINE
 #endif
 
+#define HYDRO_INTERNAL_MIN(A, B) ((A) < (B) ? (A) : (B))
+
 #define HYDRO_INTERNAL_STATIC_ASSERT(NAME, COND) \
     typedef char hydro_internal_assert_##NAME[(COND) ? 1 : -1]
 
@@ -96,6 +98,36 @@ hydro_internal_memset(uint8_t *dst, uint8_t c, size_t len)
 }
 
 static inline void
+hydro_internal_move(uint8_t *buf, size_t size, size_t to, size_t from, size_t len)
+{
+    if (len == 0 || to == from) {
+        return;
+    }
+    if (from > size || to > size || len > size - from || len > size - to) {
+        hydro_internal_abort();
+    }
+#if defined(HYDRO_CUSTOM_MEMORY)
+    hydro_custom_memmove(buf + to, buf + from, len);
+#elif defined(HYDRO_MEMMOVE)
+    HYDRO_MEMMOVE(buf + to, buf + from, len);
+#elif HYDRO_INTERNAL_HOSTED
+    memmove(buf + to, buf + from, len);
+#else
+    size_t i;
+
+    if (to < from) {
+        for (i = 0; i < len; i++) {
+            buf[to + i] = buf[from + i];
+        }
+    } else {
+        for (i = len; i > 0; i--) {
+            buf[to + i - 1] = buf[from + i - 1];
+        }
+    }
+#endif
+}
+
+static inline void
 hydro_internal_copy_lanes(uint64_t *dst, const uint64_t *src, size_t count)
 {
     size_t i;
@@ -130,6 +162,27 @@ hydro_internal_wipe(uint8_t *buf, size_t len)
 #endif
 }
 
+static void
+hydro_internal_wipe_lanes(uint64_t *lanes, size_t count)
+{
+#ifdef HYDRO_INTERNAL_KEEP
+    size_t i;
+
+    for (i = 0; i < count; i++) {
+        lanes[i] = 0;
+    }
+    HYDRO_INTERNAL_KEEP(lanes);
+#else
+    volatile uint64_t *volatile hidden = lanes;
+    volatile uint64_t          *p      = hidden;
+    size_t                      i;
+
+    for (i = 0; i < count; i++) {
+        p[i] = 0;
+    }
+#endif
+}
+
 static inline uint32_t
 hydro_internal_load32_le(const uint8_t src[4])
 {
@@ -152,6 +205,19 @@ hydro_internal_load64_le(const uint8_t src[8])
     return (uint64_t) src[0] | ((uint64_t) src[1] << 8) | ((uint64_t) src[2] << 16) |
            ((uint64_t) src[3] << 24) | ((uint64_t) src[4] << 32) | ((uint64_t) src[5] << 40) |
            ((uint64_t) src[6] << 48) | ((uint64_t) src[7] << 56);
+}
+
+static inline void
+hydro_internal_store64_le(uint8_t dst[8], uint64_t x)
+{
+    dst[0] = (uint8_t) x;
+    dst[1] = (uint8_t) (x >> 8);
+    dst[2] = (uint8_t) (x >> 16);
+    dst[3] = (uint8_t) (x >> 24);
+    dst[4] = (uint8_t) (x >> 32);
+    dst[5] = (uint8_t) (x >> 40);
+    dst[6] = (uint8_t) (x >> 48);
+    dst[7] = (uint8_t) (x >> 56);
 }
 
 /*

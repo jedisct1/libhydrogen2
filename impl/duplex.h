@@ -4,6 +4,7 @@
  */
 #define HYDRO_INTERNAL_TRAILER_BLOCK     0x01 /* Keys, and blocks that are not the last one */
 #define HYDRO_INTERNAL_TRAILER_COUNTER   0x02 /* Output blocks after the first one */
+#define HYDRO_INTERNAL_TRAILER_CV        0x04 /* End of a chunk after the first one */
 #define HYDRO_INTERNAL_TRAILER_EMPTY     0x03
 #define HYDRO_INTERNAL_TRAILER_INIT      0x06
 
