@@ -214,6 +214,8 @@ hydro_internal_wipe_lanes(uint64_t *lanes, size_t count)
 #endif
 }
 
+#define HYDRO_INTERNAL_WIPE_OBJECT(PTR) hydro_memzero((PTR), sizeof *(PTR))
+
 static inline uint32_t
 hydro_internal_load32_le(const uint8_t src[4])
 {

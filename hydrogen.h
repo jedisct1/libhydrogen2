@@ -112,7 +112,33 @@ void     hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id
 
 /* ------------------------------------------------------------------------ */
 
+#define HYDRO_HASH_BYTES     32
 #define HYDRO_HASH_BYTES_MIN 16
+
+typedef struct hydro_hash_state {
+    uint64_t root_st[25];
+    uint64_t start_cv[9];
+    uint64_t chunk_st[25];
+    uint8_t  root_buf[128];
+    uint8_t  chunk_buf[128];
+    uint16_t chunk_pos;
+    uint8_t  root_buf_len;
+    uint8_t  chunk_buf_len;
+    uint8_t  multi_chunk;
+    uint8_t  initialized;
+    uint8_t  reserved[2];
+} hydro_hash_state;
+
+int hydro_hash_init(hydro_hash_state *state,
+                    const char        ctx[HYDRO_CONTEXTBYTES],
+                    const uint8_t     key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_hash_update(hydro_hash_state *state, const void *in, size_t in_len)
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_hash_final(hydro_hash_state *state, uint8_t *out, size_t out_len)
+    HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_hash_hash(uint8_t       *out,
                     size_t         out_len,
