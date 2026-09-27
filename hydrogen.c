@@ -24,3 +24,5 @@
 #include "impl/duplex.h"
 #include "impl/flightdeck.h"
 #include "impl/keyring.h"
+#include "impl/session.h"
+#include "impl/hash.h"

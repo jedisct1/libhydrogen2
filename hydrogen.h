@@ -38,6 +38,11 @@
 #error "No abort handler: define HYDRO_ABORT() or build with -DHYDRO_CUSTOM_ABORT"
 #endif
 
+#if defined(HYDRO_CUSTOM_MEMORY) && \
+    (defined(HYDRO_MEMCPY) || defined(HYDRO_MEMMOVE) || defined(HYDRO_MEMSET))
+#error "HYDRO_CUSTOM_MEMORY and HYDRO_MEMCPY/MEMMOVE/MEMSET are mutually exclusive"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -93,6 +98,8 @@ void  hydro_debug_misuse(hydro_misuse code);
 
 /* ------------------------------------------------------------------------ */
 
+#define HYDRO_CONTEXTBYTES          8
+
 #define HYDRO_HEADERBYTES           5
 #define HYDRO_KEYBYTES              (HYDRO_HEADERBYTES + 32)
 
@@ -101,6 +108,19 @@ uint8_t  hydro_header_suite_id(const uint8_t hdr[HYDRO_HEADERBYTES]);
 uint32_t hydro_header_key_id(const uint8_t hdr[HYDRO_HEADERBYTES]);
 
 void     hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id);
+
+
+/* ------------------------------------------------------------------------ */
+
+#define HYDRO_HASH_BYTES_MIN 16
+
+int hydro_hash_hash(uint8_t       *out,
+                    size_t         out_len,
+                    const void    *in,
+                    size_t         in_len,
+                    const char     ctx[HYDRO_CONTEXTBYTES],
+                    const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
 
 
 /* ------------------------------------------------------------------------ */

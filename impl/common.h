@@ -77,6 +77,27 @@ hydro_internal_out(void *p, size_t len)
 }
 
 static inline void
+hydro_internal_memcpy(uint8_t *dst, const uint8_t *src, size_t len)
+{
+    if (len == 0) {
+        return;
+    }
+#if defined(HYDRO_CUSTOM_MEMORY)
+    hydro_custom_memcpy(dst, src, len);
+#elif defined(HYDRO_MEMCPY)
+    HYDRO_MEMCPY(dst, src, len);
+#elif HYDRO_INTERNAL_HOSTED
+    memcpy(dst, src, len);
+#else
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        dst[i] = src[i];
+    }
+#endif
+}
+
+static inline void
 hydro_internal_memset(uint8_t *dst, uint8_t c, size_t len)
 {
     if (len == 0) {
@@ -125,6 +146,16 @@ hydro_internal_move(uint8_t *buf, size_t size, size_t to, size_t from, size_t le
         }
     }
 #endif
+}
+
+static inline void
+hydro_internal_copy_label(uint8_t dst[8], const char label[8])
+{
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        dst[i] = (uint8_t) label[i];
+    }
 }
 
 static inline void
