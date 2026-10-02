@@ -1,3 +1,4 @@
+#define HYDRO_INTERNAL_MODE_KEY_ONLY       0x02
 #define HYDRO_INTERNAL_MODE_HASH_UNKEYED   0x0a
 #define HYDRO_INTERNAL_MODE_HASH_KEYED     0x0b
 
@@ -34,4 +35,47 @@ hydro_internal_keyed_setup(uint64_t st[25], const uint8_t key[HYDRO_KEYBYTES], u
     hydro_internal_init_block(block, key, mode, ctx);
     hydro_internal_duplex_setup(st, &key[HYDRO_HEADERBYTES], HYDRO_KEYBYTES - HYDRO_HEADERBYTES,
                                 block, sizeof block, HYDRO_INTERNAL_TRAILER_INIT);
+}
+
+static void
+hydro_internal_session_rewind(hydro_session *session, uint64_t squeeze_offset)
+{
+    hydro_internal_wipe_lanes(session->squeezer, 25);
+    session->squeeze_offset = squeeze_offset;
+    session->has_squeezer   = 0;
+}
+
+static void
+hydro_internal_session_start(hydro_session *session, bool is_keyed)
+{
+    hydro_internal_session_rewind(session, 0);
+    session->is_keyed    = is_keyed ? 1 : 0;
+    session->initialized = 1;
+    hydro_internal_memset(session->reserved, 0, sizeof session->reserved);
+}
+
+void
+hydro_session_wipe(hydro_session *session)
+{
+    if (session == NULL) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    HYDRO_INTERNAL_WIPE_OBJECT(session);
+}
+
+int
+hydro_session_init_key(hydro_session *session, const char ctx[HYDRO_CONTEXTBYTES],
+                       const uint8_t key[HYDRO_KEYBYTES])
+{
+    if (session == NULL || ctx == NULL || key == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (key[0] != HYDRO_SUITE_ID) {
+        hydro_session_wipe(session);
+        return -1;
+    }
+    hydro_internal_keyed_setup(session->st, key, HYDRO_INTERNAL_MODE_KEY_ONLY, ctx);
+    hydro_internal_session_start(session, true);
+
+    return 0;
 }
