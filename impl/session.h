@@ -104,3 +104,56 @@ hydro_session_absorb(hydro_session *session, const void *data, size_t data_len)
                                HYDRO_INTERNAL_TRAILER_AD_ONLY);
     hydro_internal_session_rewind(session, HYDRO_TAGBYTES);
 }
+
+int
+hydro_session_squeeze(hydro_session *session, uint8_t *out, size_t out_len)
+{
+    uint64_t inner[HYDRO_INTERNAL_INNERLANES];
+    uint8_t *buf;
+    uint64_t index;
+    size_t   skip;
+    size_t   whole;
+    size_t   n = 0;
+
+    if (session == NULL || (out == NULL && out_len > 0)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (session->initialized != 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    if (out_len > UINT64_MAX - session->squeeze_offset) {
+        return HYDRO_INTERNAL_MISUSE(BAD_LENGTH);
+    }
+    if (out_len == 0) {
+        return 0;
+    }
+    buf = hydro_internal_out(out, out_len);
+    hydro_internal_memset(buf, 0, out_len);
+    index = session->squeeze_offset / HYDRO_INTERNAL_BLOCKBYTES;
+    skip  = (size_t) (session->squeeze_offset % HYDRO_INTERNAL_BLOCKBYTES);
+    session->squeeze_offset += out_len;
+    if (index == 0 || skip != 0) {
+        n = HYDRO_INTERNAL_MIN(out_len, HYDRO_INTERNAL_BLOCKBYTES - skip);
+        hydro_internal_xor_state(buf, n, index == 0 ? session->st : session->squeezer, skip);
+        index++;
+        if (n == out_len && session->squeeze_offset % HYDRO_INTERNAL_BLOCKBYTES != 0) {
+            return 0;
+        }
+    }
+    hydro_internal_counter_inner(inner, &session->st[16]);
+    whole = (out_len - n) - (out_len - n) % HYDRO_INTERNAL_BLOCKBYTES;
+    hydro_internal_xor_counter_blocks(&buf[n], whole, session->squeezer, inner, index);
+    n += whole;
+    if (n < out_len) {
+        hydro_internal_counter_block(session->squeezer, inner,
+                                     index + whole / HYDRO_INTERNAL_BLOCKBYTES);
+        hydro_internal_xor_state(&buf[n], out_len - n, session->squeezer, 0);
+        session->has_squeezer = 1;
+    } else {
+        hydro_internal_wipe_lanes(session->squeezer, 25);
+        session->has_squeezer = 0;
+    }
+    hydro_internal_wipe_lanes(inner, HYDRO_INTERNAL_INNERLANES);
+
+    return 0;
+}

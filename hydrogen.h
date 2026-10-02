@@ -137,6 +137,10 @@ void hydro_session_absorb(hydro_session *session,
                           const void    *data,
                           size_t         data_len);
 
+int  hydro_session_squeeze(hydro_session *session,
+                           uint8_t       *out,
+                           size_t         out_len) HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 
