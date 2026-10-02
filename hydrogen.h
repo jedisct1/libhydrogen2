@@ -133,6 +133,13 @@ int  hydro_session_init_key(hydro_session *session,
 
 /* ------------------------------------------------------------------------ */
 
+void hydro_session_absorb(hydro_session *session,
+                          const void    *data,
+                          size_t         data_len);
+
+
+/* ------------------------------------------------------------------------ */
+
 void hydro_session_wipe(hydro_session *session);
 
 

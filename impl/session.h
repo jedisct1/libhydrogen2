@@ -90,3 +90,17 @@ hydro_session_init_key(hydro_session *session, const char ctx[HYDRO_CONTEXTBYTES
 
     return 0;
 }
+
+void
+hydro_session_absorb(hydro_session *session, const void *data, size_t data_len)
+{
+    if (session == NULL || (data == NULL && data_len > 0)) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    if (session->initialized != 1) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_STATE);
+    }
+    hydro_internal_deck_absorb(session->st, hydro_internal_in(data, data_len), data_len,
+                               HYDRO_INTERNAL_TRAILER_AD_ONLY);
+    hydro_internal_session_rewind(session, HYDRO_TAGBYTES);
+}
