@@ -7,6 +7,7 @@
 #define HYDRO_INTERNAL_TRAILER_CV        0x04 /* End of a chunk after the first one */
 #define HYDRO_INTERNAL_TRAILER_EMPTY     0x03
 #define HYDRO_INTERNAL_TRAILER_INIT      0x06
+#define HYDRO_INTERNAL_TRAILER_RATCHET   0x07
 #define HYDRO_INTERNAL_TRAILER_AD_ONLY   0x0c
 
 static inline uint64_t

@@ -144,6 +144,8 @@ int  hydro_session_squeeze(hydro_session *session,
 
 /* ------------------------------------------------------------------------ */
 
+void hydro_session_ratchet(hydro_session *session);
+
 void hydro_session_wipe(hydro_session *session);
 
 

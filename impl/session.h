@@ -55,6 +55,15 @@ hydro_internal_session_start(hydro_session *session, bool is_keyed)
     hydro_internal_memset(session->reserved, 0, sizeof session->reserved);
 }
 
+static void
+hydro_internal_session_setup(hydro_session *session, const uint8_t *key, size_t key_len,
+                             const uint8_t *block, size_t block_len, bool is_keyed)
+{
+    hydro_internal_duplex_setup(session->st, key, key_len, block, block_len,
+                                HYDRO_INTERNAL_TRAILER_INIT);
+    hydro_internal_session_start(session, is_keyed);
+}
+
 void
 hydro_session_wipe(hydro_session *session)
 {
@@ -156,4 +165,28 @@ hydro_session_squeeze(hydro_session *session, uint8_t *out, size_t out_len)
     hydro_internal_wipe_lanes(inner, HYDRO_INTERNAL_INNERLANES);
 
     return 0;
+}
+
+/*
+ * Keccak can be inverted, so changing the state is not enough to protect old messages.
+ * We start over from a derived key instead.
+ */
+void
+hydro_session_ratchet(hydro_session *session)
+{
+    const uint8_t *nothing = hydro_internal_in(NULL, 0);
+    uint8_t        k_next[32];
+    bool           was_keyed;
+
+    if (session == NULL) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    if (session->initialized != 1) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_STATE);
+    }
+    hydro_internal_absorb_chunk(session->st, nothing, 0, HYDRO_INTERNAL_TRAILER_RATCHET);
+    hydro_internal_extract(k_next, sizeof k_next, session->st, 0);
+    was_keyed = session->is_keyed == 1;
+    hydro_internal_session_setup(session, k_next, sizeof k_next, nothing, 0, was_keyed);
+    hydro_internal_wipe(k_next, sizeof k_next);
 }
