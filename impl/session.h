@@ -1,3 +1,4 @@
+#define HYDRO_INTERNAL_MODE_DETERMINISTIC  0x01
 #define HYDRO_INTERNAL_MODE_KEY_ONLY       0x02
 #define HYDRO_INTERNAL_MODE_HASH_UNKEYED   0x0a
 #define HYDRO_INTERNAL_MODE_HASH_KEYED     0x0b
@@ -61,6 +62,16 @@ hydro_session_wipe(hydro_session *session)
         HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
     }
     HYDRO_INTERNAL_WIPE_OBJECT(session);
+}
+
+void
+hydro_session_init_deterministic(hydro_session *session, const char ctx[HYDRO_CONTEXTBYTES])
+{
+    if (session == NULL || ctx == NULL) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    hydro_internal_unkeyed_setup(session->st, HYDRO_INTERNAL_MODE_DETERMINISTIC, ctx);
+    hydro_internal_session_start(session, false);
 }
 
 int

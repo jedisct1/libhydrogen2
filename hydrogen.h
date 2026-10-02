@@ -122,6 +122,9 @@ typedef struct hydro_session {
     uint8_t  reserved[5];
 } hydro_session;
 
+void hydro_session_init_deterministic(hydro_session *session,
+                                      const char     ctx[HYDRO_CONTEXTBYTES]);
+
 int  hydro_session_init_key(hydro_session *session,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
