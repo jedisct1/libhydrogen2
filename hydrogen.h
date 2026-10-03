@@ -190,6 +190,16 @@ int hydro_hash_hash(uint8_t       *out,
 
 /* ------------------------------------------------------------------------ */
 
+int hydro_kdf_derive_bytes(uint8_t       *out,
+                           size_t         out_len,
+                           uint64_t       subkey_id,
+                           const char     ctx[HYDRO_CONTEXTBYTES],
+                           const uint8_t  master_key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+
+/* ------------------------------------------------------------------------ */
+
 void  hydro_memzero(void *pnt, size_t len);
 
 bool  hydro_equal(const void *b1_, const void *b2_, size_t len) HYDRO_WARN_UNUSED_RESULT;

@@ -26,3 +26,4 @@
 #include "impl/keyring.h"
 #include "impl/session.h"
 #include "impl/hash.h"
+#include "impl/kdf.h"
