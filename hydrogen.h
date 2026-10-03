@@ -102,6 +102,7 @@ void  hydro_debug_misuse(hydro_misuse code);
 
 #define HYDRO_HEADERBYTES           5
 #define HYDRO_KEYBYTES              (HYDRO_HEADERBYTES + 32)
+#define HYDRO_KEY_ID_ANONYMOUS      0U
 
 uint8_t  hydro_header_suite_id(const uint8_t hdr[HYDRO_HEADERBYTES]);
 
@@ -189,6 +190,12 @@ int hydro_hash_hash(uint8_t       *out,
 
 
 /* ------------------------------------------------------------------------ */
+
+int hydro_kdf_derive(uint8_t       subkey[HYDRO_KEYBYTES],
+                     uint64_t      subkey_id,
+                     const char    ctx[HYDRO_CONTEXTBYTES],
+                     const uint8_t master_key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kdf_derive_bytes(uint8_t       *out,
                            size_t         out_len,
