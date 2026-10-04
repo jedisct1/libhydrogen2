@@ -119,6 +119,47 @@ hydro_internal_rng_draw(hydro_internal_rng *rng, uint8_t *out, size_t len)
     }
 }
 
+static uint32_t
+hydro_internal_rng_u32(hydro_internal_rng *rng)
+{
+    uint8_t raw[4];
+
+    hydro_internal_rng_draw(rng, raw, sizeof raw);
+
+    return hydro_internal_load32_le(raw);
+}
+
+uint32_t
+hydro_random_u32(void)
+{
+    uint32_t r;
+
+    r = hydro_internal_rng_u32(hydro_internal_rng_acquire());
+    HYDRO_INTERNAL_RNG_UNLOCK();
+
+    return r;
+}
+
+uint32_t
+hydro_random_uniform(uint32_t upper_bound)
+{
+    hydro_internal_rng *rng;
+    uint32_t            min;
+    uint32_t            r;
+
+    if (upper_bound < 2U) {
+        return 0U;
+    }
+    min = (uint32_t) (UINT32_MAX - upper_bound + 1U) % upper_bound; /* 2^32 mod upper_bound */
+    rng = hydro_internal_rng_acquire();
+    do {
+        r = hydro_internal_rng_u32(rng);
+    } while (r < min);
+    HYDRO_INTERNAL_RNG_UNLOCK();
+
+    return r % upper_bound;
+}
+
 void
 hydro_random_buf(void *out, size_t out_len)
 {

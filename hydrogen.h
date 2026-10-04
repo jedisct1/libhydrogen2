@@ -209,6 +209,10 @@ int hydro_kdf_derive_bytes(uint8_t       *out,
 
 /* ------------------------------------------------------------------------ */
 
+uint32_t hydro_random_u32(void);
+
+uint32_t hydro_random_uniform(uint32_t upper_bound);
+
 void     hydro_random_buf(void *out, size_t out_len);
 
 
