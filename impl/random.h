@@ -175,3 +175,16 @@ hydro_random_buf(void *out, size_t out_len)
     hydro_internal_rng_draw(rng, hydro_internal_out(out, out_len), out_len);
     HYDRO_INTERNAL_RNG_UNLOCK();
 }
+
+void
+hydro_random_buf_deterministic(void *out, size_t out_len,
+                               const uint8_t seed[HYDRO_SEEDBYTES])
+{
+    uint64_t st[25];
+
+    if (seed == NULL || (out == NULL && out_len > 0)) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    hydro_internal_labeled_setup(st, seed, "hydrdet_", HYDRO_INTERNAL_TRAILER_INIT);
+    hydro_internal_deck_squeeze_final(st, hydro_internal_out(out, out_len), out_len);
+}
