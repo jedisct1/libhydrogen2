@@ -225,6 +225,8 @@ void     hydro_random_buf_deterministic(void          *out,
                                         size_t         out_len,
                                         const uint8_t  seed[HYDRO_SEEDBYTES]);
 
+void     hydro_random_inject_entropy(const void *entropy, size_t entropy_len);
+
 
 /* ------------------------------------------------------------------------ */
 

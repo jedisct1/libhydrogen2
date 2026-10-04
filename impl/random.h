@@ -202,3 +202,34 @@ hydro_random_buf_deterministic(void *out, size_t out_len,
     hydro_internal_labeled_setup(st, seed, "hydrdet_", HYDRO_INTERNAL_TRAILER_INIT);
     hydro_internal_deck_squeeze_final(st, hydro_internal_out(out, out_len), out_len);
 }
+
+void
+hydro_random_inject_entropy(const void *entropy, size_t entropy_len)
+{
+    hydro_internal_rng *rng;
+    const uint8_t      *in;
+
+    if (entropy == NULL && entropy_len > 0) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    in  = hydro_internal_in(entropy, entropy_len);
+    rng = hydro_internal_rng_acquire();
+#if !HYDRO_INTERNAL_RNG_HAS_SOURCE
+    if (rng->initialized != 1) {
+        if (entropy_len < HYDRO_SEEDBYTES) {
+            HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+        }
+        hydro_internal_rng_setup(rng, in);
+        in += HYDRO_SEEDBYTES;
+        entropy_len -= HYDRO_SEEDBYTES;
+        if (entropy_len == 0) {
+            hydro_session_ratchet(&rng->session);
+        }
+    }
+#endif
+    hydro_internal_rng_require_seed(rng);
+    if (entropy_len > 0) {
+        hydro_internal_rng_mix(rng, in, entropy_len);
+    }
+    HYDRO_INTERNAL_RNG_UNLOCK();
+}
