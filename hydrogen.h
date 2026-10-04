@@ -227,6 +227,10 @@ void     hydro_random_buf_deterministic(void          *out,
 
 void     hydro_random_inject_entropy(const void *entropy, size_t entropy_len);
 
+void     hydro_random_ratchet(void);
+
+void     hydro_random_reseed(void);
+
 
 /* ------------------------------------------------------------------------ */
 

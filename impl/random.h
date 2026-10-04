@@ -233,3 +233,26 @@ hydro_random_inject_entropy(const void *entropy, size_t entropy_len)
     }
     HYDRO_INTERNAL_RNG_UNLOCK();
 }
+
+void
+hydro_random_ratchet(void)
+{
+    hydro_internal_rng *rng = hydro_internal_rng_acquire();
+
+    hydro_internal_rng_require_seed(rng);
+    hydro_session_ratchet(&rng->session);
+    HYDRO_INTERNAL_RNG_UNLOCK();
+}
+
+void
+hydro_random_reseed(void)
+{
+#if HYDRO_INTERNAL_RNG_HAS_SOURCE
+    if (hydro_internal_rng_reseed(hydro_internal_rng_acquire()) != 0) {
+        hydro_internal_abort();
+    }
+    HYDRO_INTERNAL_RNG_UNLOCK();
+#else
+    HYDRO_INTERNAL_MISUSE_ABORT(BAD_STATE);
+#endif
+}
