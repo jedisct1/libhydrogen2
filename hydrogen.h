@@ -81,18 +81,22 @@ void  hydro_debug_misuse(hydro_misuse code);
 #undef HYDRO_TAGBYTES
 #define HYDRO_TAGBYTES              32
 #define HYDRO_SUITE_ID              0x01
+#define hydro_init                  hydro_init_tag32
 #elif (HYDRO_TAGBYTES) == 24
 #undef HYDRO_TAGBYTES
 #define HYDRO_TAGBYTES              24
 #define HYDRO_SUITE_ID              0x02
+#define hydro_init                  hydro_init_tag24
 #elif (HYDRO_TAGBYTES) == 16
 #undef HYDRO_TAGBYTES
 #define HYDRO_TAGBYTES              16
 #define HYDRO_SUITE_ID              0x03
+#define hydro_init                  hydro_init_tag16
 #elif (HYDRO_TAGBYTES) == 8
 #undef HYDRO_TAGBYTES
 #define HYDRO_TAGBYTES              8
 #define HYDRO_SUITE_ID              0x04
+#define hydro_init                  hydro_init_tag8
 #else
 #error "HYDRO_TAGBYTES must be 8, 16, 24 or 32"
 #endif
@@ -208,6 +212,8 @@ int hydro_kdf_derive_bytes(uint8_t       *out,
 
 
 /* ------------------------------------------------------------------------ */
+
+int      hydro_init(void) HYDRO_WARN_UNUSED_RESULT;
 
 uint32_t hydro_random_u32(void);
 

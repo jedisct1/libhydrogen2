@@ -129,6 +129,20 @@ hydro_internal_rng_u32(hydro_internal_rng *rng)
     return hydro_internal_load32_le(raw);
 }
 
+int
+hydro_init(void)
+{
+    hydro_internal_rng *rng = hydro_internal_rng_acquire();
+    int                 ret = 0;
+
+    if (rng->initialized != 1) {
+        ret = hydro_internal_rng_reseed(rng);
+    }
+    HYDRO_INTERNAL_RNG_UNLOCK();
+
+    return ret;
+}
+
 uint32_t
 hydro_random_u32(void)
 {
