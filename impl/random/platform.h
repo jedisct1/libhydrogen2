@@ -1,0 +1,41 @@
+/*
+ * Where the entropy comes from, and how to lock the DRBG.
+ *
+ * HYDRO_INTERNAL_RNG_HAS_SOURCE is 0 if the application has to provide the entropy.
+ * HYDRO_INTERNAL_POSIX is 1 if there are POSIX threads and processes.
+ */
+
+#if HYDRO_INTERNAL_STRICT_C99
+#elif defined(__unix__) || defined(__unix) || defined(__linux__) || defined(__APPLE__) || \
+    defined(__HAIKU__)
+#    define HYDRO_INTERNAL_POSIX       1
+#    define HYDRO_INTERNAL_RNG_BACKEND "unix.h"
+#    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_posix.h"
+#endif
+
+#ifndef HYDRO_INTERNAL_POSIX
+#    define HYDRO_INTERNAL_POSIX 0
+#endif
+#if HYDRO_INTERNAL_POSIX
+#    include <sys/types.h>
+#    include <unistd.h>
+#endif
+
+#if defined(HYDRO_NO_PLATFORM_TRNG)
+#    define HYDRO_INTERNAL_RNG_HAS_SOURCE  0
+#elif defined(HYDRO_INTERNAL_RNG_BACKEND)
+#    define HYDRO_INTERNAL_RNG_HAS_SOURCE 1
+#    include HYDRO_INTERNAL_RNG_BACKEND
+#else
+#    error "Unknown platform: build with -DHYDRO_CUSTOM_RANDOM or -DHYDRO_NO_PLATFORM_TRNG"
+#endif
+
+#ifdef HYDRO_INTERNAL_RNG_MUTEX
+#    include HYDRO_INTERNAL_RNG_MUTEX
+#    define HYDRO_INTERNAL_RNG_LOCK()   hydro_internal_rng_lock()
+#    define HYDRO_INTERNAL_RNG_UNLOCK() hydro_internal_rng_unlock()
+#else
+/* If there are several tasks, the application has to provide a lock. */
+#    define HYDRO_INTERNAL_RNG_LOCK()   (void) 0
+#    define HYDRO_INTERNAL_RNG_UNLOCK() (void) 0
+#endif

@@ -50,6 +50,8 @@ extern "C" {
 
 /* ------------------------------------------------------------------------ */
 
+#define HYDRO_SEEDBYTES 32
+
 #ifdef HYDRO_CUSTOM_ABORT
 void  hydro_custom_abort(void);
 #endif
@@ -203,6 +205,11 @@ int hydro_kdf_derive_bytes(uint8_t       *out,
                            const char     ctx[HYDRO_CONTEXTBYTES],
                            const uint8_t  master_key[HYDRO_KEYBYTES])
     HYDRO_WARN_UNUSED_RESULT;
+
+
+/* ------------------------------------------------------------------------ */
+
+void     hydro_random_buf(void *out, size_t out_len);
 
 
 /* ------------------------------------------------------------------------ */

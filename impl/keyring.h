@@ -40,3 +40,14 @@ hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id)
     }
     hydro_internal_store32_le(&hdr[1], key_id);
 }
+
+static void
+hydro_internal_labeled_setup(uint64_t st[25], const uint8_t key[32], const char label[8],
+                             uint8_t trailer)
+{
+    uint8_t block[1 + 8];
+
+    block[0] = HYDRO_SUITE_ID;
+    hydro_internal_copy_label(&block[1], label);
+    hydro_internal_duplex_setup(st, key, 32, block, sizeof block, trailer);
+}
