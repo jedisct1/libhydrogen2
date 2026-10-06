@@ -29,6 +29,14 @@
 #define HYDRO_WARN_UNUSED_RESULT
 #endif
 
+#if defined(HYDRO_CUSTOM_RANDOM) && defined(HYDRO_NO_PLATFORM_TRNG)
+#error "HYDRO_CUSTOM_RANDOM and HYDRO_NO_PLATFORM_TRNG are mutually exclusive"
+#endif
+
+#if HYDRO_INTERNAL_STRICT_C99 && !defined(HYDRO_CUSTOM_RANDOM) && !defined(HYDRO_NO_PLATFORM_TRNG)
+#error "Strict C99 builds have no platform RNG: build with -DHYDRO_CUSTOM_RANDOM or -DHYDRO_NO_PLATFORM_TRNG"
+#endif
+
 #if defined(HYDRO_CUSTOM_ABORT) && defined(HYDRO_ABORT)
 #error "HYDRO_CUSTOM_ABORT and HYDRO_ABORT are mutually exclusive"
 #endif
@@ -54,6 +62,10 @@ extern "C" {
 
 #ifdef HYDRO_CUSTOM_ABORT
 void  hydro_custom_abort(void);
+#endif
+
+#ifdef HYDRO_CUSTOM_RANDOM
+int   hydro_random_custom_fill(uint8_t seed[HYDRO_SEEDBYTES]);
 #endif
 
 #ifdef HYDRO_CUSTOM_MEMORY

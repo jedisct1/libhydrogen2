@@ -23,6 +23,9 @@
 
 #if defined(HYDRO_NO_PLATFORM_TRNG)
 #    define HYDRO_INTERNAL_RNG_HAS_SOURCE  0
+#elif defined(HYDRO_CUSTOM_RANDOM)
+#    define HYDRO_INTERNAL_RNG_HAS_SOURCE  1
+#    include "custom.h"
 #elif defined(HYDRO_INTERNAL_RNG_BACKEND)
 #    define HYDRO_INTERNAL_RNG_HAS_SOURCE 1
 #    include HYDRO_INTERNAL_RNG_BACKEND
