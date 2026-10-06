@@ -13,7 +13,7 @@
 #error "libhydrogen v2 requires 8-bit bytes (CHAR_BIT == 8)"
 #endif
 
-/* Strict C99 builds use nothing but these four headers and portable code, and the application provides the abort handler.
+/* Strict C99 builds use nothing but these four headers and portable code, and the application provides the entropy, the abort handler and any lock.
  * That's the case with -DHYDRO_STRICT_C99, and in freestanding builds without -DHYDRO_PLATFORM_EXTENSIONS. */
 #if defined(HYDRO_STRICT_C99) || \
     ((!defined(__STDC_HOSTED__) || (__STDC_HOSTED__ == 0)) && \
@@ -46,6 +46,21 @@
 #error "No abort handler: define HYDRO_ABORT() or build with -DHYDRO_CUSTOM_ABORT"
 #endif
 
+#if defined(HYDRO_RANDOM_LOCK) != defined(HYDRO_RANDOM_UNLOCK)
+#error "HYDRO_RANDOM_LOCK and HYDRO_RANDOM_UNLOCK must be defined together"
+#endif
+
+#if defined(HYDRO_CUSTOM_RANDOM_LOCK) && \
+    (defined(HYDRO_RANDOM_LOCK) || defined(HYDRO_RANDOM_UNLOCK))
+#error "HYDRO_CUSTOM_RANDOM_LOCK and HYDRO_RANDOM_LOCK/UNLOCK are mutually exclusive"
+#endif
+
+#if defined(HYDRO_CUSTOM_RANDOM_LOCK) || defined(HYDRO_RANDOM_LOCK)
+#define HYDRO_INTERNAL_HAS_CUSTOM_LOCK 1
+#else
+#define HYDRO_INTERNAL_HAS_CUSTOM_LOCK 0
+#endif
+
 #if defined(HYDRO_CUSTOM_MEMORY) && \
     (defined(HYDRO_MEMCPY) || defined(HYDRO_MEMMOVE) || defined(HYDRO_MEMSET))
 #error "HYDRO_CUSTOM_MEMORY and HYDRO_MEMCPY/MEMMOVE/MEMSET are mutually exclusive"
@@ -66,6 +81,12 @@ void  hydro_custom_abort(void);
 
 #ifdef HYDRO_CUSTOM_RANDOM
 int   hydro_random_custom_fill(uint8_t seed[HYDRO_SEEDBYTES]);
+#endif
+
+#ifdef HYDRO_CUSTOM_RANDOM_LOCK
+void  hydro_random_custom_lock(void);
+
+void  hydro_random_custom_unlock(void);
 #endif
 
 #ifdef HYDRO_CUSTOM_MEMORY
