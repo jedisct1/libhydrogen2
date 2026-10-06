@@ -2,6 +2,7 @@
  * The DRBG is a session, with a ratchet after every draw.
  *
  * For every platform, random/ has a hydro_internal_entropy() function. It gets 32 bytes and returns 0, or -1 if it failed.
+ * HYDRO_INTERNAL_RNG_AUTO_RESEED is 1 if that function is fast and always works.
  */
 
 #include "random/platform.h"
@@ -104,6 +105,11 @@ hydro_internal_rng_draw(hydro_internal_rng *rng, uint8_t *out, size_t len)
     uint8_t block[8];
 
     hydro_internal_rng_require_seed(rng);
+#if HYDRO_INTERNAL_RNG_AUTO_RESEED
+    if (rng->counter >= (uint64_t) 1 << 32 && hydro_internal_rng_reseed(rng) != 0) {
+        hydro_internal_abort();
+    }
+#endif
     hydro_internal_store64_le(block, rng->counter);
     hydro_session_absorb(&rng->session, block, sizeof block);
     if (hydro_session_squeeze(&rng->session, out, len) != 0) {

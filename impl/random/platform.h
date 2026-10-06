@@ -33,6 +33,10 @@
 #    error "Unknown platform: build with -DHYDRO_CUSTOM_RANDOM or -DHYDRO_NO_PLATFORM_TRNG"
 #endif
 
+#ifndef HYDRO_INTERNAL_RNG_AUTO_RESEED
+#    define HYDRO_INTERNAL_RNG_AUTO_RESEED 0
+#endif
+
 #ifdef HYDRO_CUSTOM_RANDOM_LOCK
 #    undef HYDRO_INTERNAL_RNG_MUTEX
 #    define HYDRO_INTERNAL_RNG_MUTEX "mutex_custom.h"
