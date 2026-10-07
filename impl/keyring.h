@@ -51,3 +51,30 @@ hydro_internal_labeled_setup(uint64_t st[25], const uint8_t key[32], const char 
     hydro_internal_copy_label(&block[1], label);
     hydro_internal_duplex_setup(st, key, 32, block, sizeof block, trailer);
 }
+
+/* The secret part of the key can have up to 128 bytes. */
+static void
+hydro_internal_expand_seed(uint8_t *key, size_t secret_len, const uint8_t seed[HYDRO_SEEDBYTES],
+                           const char secret_label[8], const char id_label[8])
+{
+    uint64_t st[25];
+    uint8_t  label[8];
+    uint8_t  raw_id[4];
+
+    hydro_internal_labeled_setup(st, seed, secret_label, HYDRO_INTERNAL_TRAILER_INIT);
+    hydro_internal_extract(&key[HYDRO_HEADERBYTES], secret_len, st, 0);
+    hydro_internal_copy_label(label, id_label);
+    hydro_internal_absorb_chunk(st, label, sizeof label, HYDRO_INTERNAL_TRAILER_AD_ONLY);
+    hydro_internal_extract(raw_id, sizeof raw_id, st, 0);
+    hydro_internal_header_set(key, hydro_internal_nonzero_key_id(raw_id));
+    hydro_internal_wipe_lanes(st, 25);
+}
+
+void
+hydro_keygen_deterministic(uint8_t key[HYDRO_KEYBYTES], const uint8_t seed[HYDRO_SEEDBYTES])
+{
+    if (key == NULL || seed == NULL) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    hydro_internal_expand_seed(key, 32, seed, "sym_kgen", "sym_kid_");
+}

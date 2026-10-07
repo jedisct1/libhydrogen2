@@ -143,6 +143,9 @@ void  hydro_debug_misuse(hydro_misuse code);
 #define HYDRO_KEYBYTES              (HYDRO_HEADERBYTES + 32)
 #define HYDRO_KEY_ID_ANONYMOUS      0U
 
+void     hydro_keygen_deterministic(uint8_t       key[HYDRO_KEYBYTES],
+                                    const uint8_t seed[HYDRO_SEEDBYTES]);
+
 uint8_t  hydro_header_suite_id(const uint8_t hdr[HYDRO_HEADERBYTES]);
 
 uint32_t hydro_header_key_id(const uint8_t hdr[HYDRO_HEADERBYTES]);
