@@ -78,3 +78,16 @@ hydro_keygen_deterministic(uint8_t key[HYDRO_KEYBYTES], const uint8_t seed[HYDRO
     }
     hydro_internal_expand_seed(key, 32, seed, "sym_kgen", "sym_kid_");
 }
+
+void
+hydro_keygen(uint8_t key[HYDRO_KEYBYTES])
+{
+    uint8_t seed[HYDRO_SEEDBYTES];
+
+    if (key == NULL) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    hydro_random_buf(seed, sizeof seed);
+    hydro_keygen_deterministic(key, seed);
+    hydro_internal_wipe(seed, sizeof seed);
+}
