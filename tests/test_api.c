@@ -41,6 +41,10 @@ void       hydro_internal_test_rng_reset(void);
 
 #define GUARDBYTES 17 /* Odd, so that nothing is aligned */
 
+static const char ctx[] = "test_api";
+
+static const size_t lengths[] = { 0, 1, 16, 127, 128, 129, 8191, 8192, 8193, 24577, 40000 };
+
 static uint8_t key[HYDRO_KEYBYTES];
 static uint8_t bad_key[HYDRO_KEYBYTES]; /* The same key, for another suite */
 static uint8_t ring[5][HYDRO_KEYBYTES]; /* Three of these keys have the same identifier */
@@ -383,6 +387,53 @@ test_keys(void)
 }
 
 static void
+test_hash_updates(void)
+{
+    uint8_t         *in = new_buffer(lengths[COUNT(lengths) - 1]);
+    const uint8_t   *hash_key;
+    hydro_hash_state state, copy;
+    uint8_t          expected[300], out[300];
+    size_t           len, out_len, max_step;
+    size_t           pos, n;
+    size_t           i;
+
+    fill(in, lengths[COUNT(lengths) - 1]);
+    for (i = 0; i < 1000; i++) {
+        len      = lengths[i % COUNT(lengths)];
+        out_len  = HYDRO_HASH_BYTES_MIN + prng_below(200);
+        max_step = (size_t) 8 << prng_below(12);
+        hash_key = prng_below(2) == 0 ? key : NULL;
+        set_context("i=%zu len=%zu out_len=%zu max_step=%zu", i, len, out_len, max_step);
+        memset(expected, FILLER, sizeof expected);
+        memset(out, FILLER, sizeof out);
+        memset(&state, FILLER, sizeof state);
+        CHECK(hydro_hash_hash(expected, out_len, len > 0 ? in : NULL, len, ctx, hash_key) == 0);
+        CHECK(hydro_hash_init(&state, ctx, hash_key) == 0);
+        CHECK(hydro_hash_update(&state, NULL, 0) == 0);
+        for (pos = 0; pos < len; pos += n) {
+            n = 1 + prng_below(max_step);
+            n = n < len - pos ? n : len - pos;
+            CHECK(hydro_hash_update(&state, &in[pos], n) == 0);
+        }
+        copy = state;
+        CHECK(hydro_hash_final(&state, out, out_len) == 0);
+        CHECK(memcmp(out, expected, sizeof out) == 0);
+        CHECK(is_filled(&out[out_len], FILLER, sizeof out - out_len));
+        CHECK(is_filled(&state, 0, sizeof state));
+
+        n = prng_below(len + 1);
+        CHECK(hydro_hash_update(&copy, in, n) == 0);
+        CHECK(hydro_hash_final(&copy, out, 32) == 0);
+        CHECK(hydro_hash_init(&state, ctx, hash_key) == 0);
+        CHECK(hydro_hash_update(&state, in, len) == 0);
+        CHECK(hydro_hash_update(&state, in, n) == 0);
+        CHECK(hydro_hash_final(&state, expected, 32) == 0);
+        CHECK(memcmp(out, expected, 32) == 0);
+    }
+    free_buffer(in);
+}
+
+static void
 test_random(void)
 {
     uint8_t out[1000 + 1], out2[16];
@@ -663,6 +714,7 @@ typedef struct test_case {
 
 static const test_case tests[] = {
     { "keys", test_keys },
+    { "hash_updates", test_hash_updates },
     { "random", test_random },
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
