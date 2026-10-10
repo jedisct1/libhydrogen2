@@ -179,6 +179,7 @@ check_with_memory(bool ok, int misuse, const char *what, const char *file, int l
     check_with_memory((CALL) == (RET), NO_MISUSE, #CALL " == " #RET, __FILE__, __LINE__)
 
 #define CHECK_WORKS(CALL) CHECK_RETURNS(0, CALL)
+#define CHECK_FAILS(CALL) CHECK_RETURNS(-1, CALL)
 
 #define CHECK_MISUSE(CODE, CALL)                                                   \
     do {                                                                           \
@@ -431,6 +432,40 @@ test_hash_updates(void)
         CHECK(memcmp(out, expected, 32) == 0);
     }
     free_buffer(in);
+}
+
+static void
+test_hash_misuse(void)
+{
+    hydro_hash_state state;
+    uint8_t          out[40];
+
+    watch_output(&state, sizeof state);
+    watch_output(out, sizeof out);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_init(NULL, ctx, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_init(&state, NULL, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_hash(NULL, 1, "in", 2, ctx, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_hash(out, 1, NULL, 2, ctx, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_hash(out, 1, "in", 2, NULL, NULL));
+    CHECK_MISUSE(BAD_LENGTH, hydro_hash_hash(out, 0, "in", 2, ctx, NULL));
+    CHECK_MISUSE(BAD_LENGTH, hydro_hash_hash(out, 15, "in", 2, ctx, NULL));
+    expect_zeros(&state, sizeof state);
+    CHECK_FAILS(hydro_hash_init(&state, ctx, bad_key));
+    expect_zeros(out, 30);
+    CHECK_FAILS(hydro_hash_hash(out, 30, "in", 2, ctx, bad_key));
+    unwatch();
+
+    memset(&state, 0, sizeof state);
+    watch(&state, sizeof state);
+    watch(out, sizeof out);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_update(NULL, "in", 2));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_update(&state, NULL, 2));
+    CHECK_MISUSE(BAD_STATE, hydro_hash_update(&state, "in", 2));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_final(NULL, out, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_hash_final(&state, NULL, 1));
+    CHECK_MISUSE(BAD_LENGTH, hydro_hash_final(&state, out, 0));
+    CHECK_MISUSE(BAD_LENGTH, hydro_hash_final(&state, out, 15));
+    CHECK_MISUSE(BAD_STATE, hydro_hash_final(&state, out, 32));
 }
 
 static void
@@ -715,6 +750,7 @@ typedef struct test_case {
 static const test_case tests[] = {
     { "keys", test_keys },
     { "hash_updates", test_hash_updates },
+    { "hash_misuse", test_hash_misuse },
     { "random", test_random },
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
