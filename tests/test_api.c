@@ -41,6 +41,10 @@ void       hydro_internal_test_rng_reset(void);
 
 #define GUARDBYTES 17 /* Odd, so that nothing is aligned */
 
+static uint8_t key[HYDRO_KEYBYTES];
+static uint8_t bad_key[HYDRO_KEYBYTES]; /* The same key, for another suite */
+static uint8_t ring[5][HYDRO_KEYBYTES]; /* Three of these keys have the same identifier */
+
 static unsigned int failures;
 static char         context[100];
 
@@ -169,6 +173,8 @@ check_with_memory(bool ok, int misuse, const char *what, const char *file, int l
 
 #define CHECK_RETURNS(RET, CALL) \
     check_with_memory((CALL) == (RET), NO_MISUSE, #CALL " == " #RET, __FILE__, __LINE__)
+
+#define CHECK_WORKS(CALL) CHECK_RETURNS(0, CALL)
 
 #define CHECK_MISUSE(CODE, CALL)                                                   \
     do {                                                                           \
@@ -325,6 +331,55 @@ fill(void *mem, size_t len)
     for (i = 0; i < len; i++) {
         bytes[i] = (uint8_t) prng();
     }
+}
+
+static void
+make_key(uint8_t out[HYDRO_KEYBYTES], uint8_t n, uint32_t key_id)
+{
+    uint8_t seed[HYDRO_SEEDBYTES];
+
+    memset(seed, n, sizeof seed);
+    hydro_keygen_deterministic(out, seed);
+    hydro_header_set_key_id(out, key_id);
+}
+
+static void
+store64_le(uint8_t *out, uint64_t x)
+{
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        out[i] = (uint8_t) (x >> (8 * i));
+    }
+}
+
+static void
+test_keys(void)
+{
+    uint8_t new_key[HYDRO_KEYBYTES] = { 0 };
+    uint8_t seed[HYDRO_SEEDBYTES]   = { 0 };
+
+    /* Found by brute force: the identifier would be 0, which is replaced with 1. */
+#if HYDRO_SUITE_ID == 0x01
+    store64_le(seed, 2863004520U);
+    hydro_keygen_deterministic(new_key, seed);
+    CHECK(hydro_header_key_id(new_key) == 1);
+#endif
+
+    watch(new_key, sizeof new_key);
+    memcpy(expected_memory(&new_key[1], 4), "\x04\x03\x02\x81", 4);
+    CHECK_WORKS((hydro_header_set_key_id(new_key, 0x81020304), 0));
+    unwatch();
+    memcpy(new_key, "\x7f\x04\x03\x02\x81", HYDRO_HEADERBYTES);
+    CHECK(hydro_header_suite_id(new_key) == 0x7f && hydro_header_key_id(new_key) == 0x81020304);
+
+    watch(new_key, sizeof new_key);
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_keygen(NULL));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_keygen_deterministic(NULL, seed));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_keygen_deterministic(new_key, NULL));
+    CHECK_ABORTS(BAD_ARGUMENT, sink = hydro_header_suite_id(NULL));
+    CHECK_ABORTS(BAD_ARGUMENT, sink = (int) hydro_header_key_id(NULL));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_header_set_key_id(NULL, 1));
 }
 
 static void
@@ -607,6 +662,7 @@ typedef struct test_case {
 } test_case;
 
 static const test_case tests[] = {
+    { "keys", test_keys },
     { "random", test_random },
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
@@ -619,6 +675,9 @@ static const test_case tests[] = {
 static void
 run_test(const test_case *test)
 {
+    static const uint32_t key_ids[COUNT(ring)] = { 7, 9, 9, 9, HYDRO_KEY_ID_ANONYMOUS };
+    uint8_t               i;
+
     set_context("%s", test->name);
 #ifdef HYDRO_CUSTOM_ABORT
     if (setjmp(unexpected_abort) != 0) {
@@ -627,6 +686,12 @@ run_test(const test_case *test)
         return;
     }
 #endif
+    make_key(key, 1, 1);
+    memcpy(bad_key, key, sizeof bad_key);
+    bad_key[0] = OTHER_SUITE_ID;
+    for (i = 0; i < COUNT(ring); i++) {
+        make_key(ring[i], (uint8_t) (i + 2), key_ids[i]);
+    }
     restart_drbg();
     test->run();
     CHECK(misuse_calls == 0);

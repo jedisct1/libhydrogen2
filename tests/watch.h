@@ -8,6 +8,8 @@
 
 #define FILLER 0xa5
 
+#define OTHER_SUITE_ID (HYDRO_SUITE_ID % 4 + 1) /* a suite that exists, with another tag length */
+
 static int misuse_calls;
 static int misuse_code;
 
