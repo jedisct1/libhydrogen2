@@ -27,6 +27,9 @@ ALL      = $(CFLAGS) $(PPFLAGS) $(WARN)
 LIBSRC   = hydrogen.c hydrogen.h $(wildcard impl/*.h impl/*/*.h) $(BUILD)/config
 TESTHDR  = $(wildcard tests/*.h tests/vectors/*.h)
 
+# The tests seed the DRBG themselves, to get reproducible outputs.
+TESTDEFS = -DHYDRO_TEST_HOOKS -DHYDRO_NO_PLATFORM_TRNG
+
 TESTS    = $(APICONFIGS:%=$(BUILD)/test_api_%)
 
 .PHONY: all lib check clean FORCE
@@ -48,8 +51,9 @@ $(BUILD)/libhydrogen.a: $(BUILD)/hydrogen.o
 	$(AR) rcs $@ $<
 
 # What test_api.c can check depends on how the library is configured.
-APICONFIGS = default
+APICONFIGS = default fork
 $(BUILD)/test_api_default:   APIDEFS =
+$(BUILD)/test_api_fork:      APIDEFS = $(TESTDEFS) -DHYDRO_DEBUG_MISUSE
 $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 	$(CC) $(ALL) $(APIDEFS) hydrogen.c $< -lpthread -o $@
 

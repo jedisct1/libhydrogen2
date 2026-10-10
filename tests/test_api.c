@@ -27,6 +27,18 @@
 
 #include "watch.h"
 
+#if defined(HYDRO_CUSTOM_ABORT) && !defined(HYDRO_CUSTOM_RANDOM_LOCK) && !HYDRO_INTERNAL_STRICT_C99
+#    error "An abort can leave the DRBG locked, so this also requires HYDRO_CUSTOM_RANDOM_LOCK"
+#endif
+
+#if defined(HYDRO_TEST_HOOKS) && (defined(HYDRO_CUSTOM_RANDOM) || defined(HYDRO_NO_PLATFORM_TRNG))
+#    define REPRODUCIBLE_DRBG 1
+#endif
+
+#ifdef HYDRO_TEST_HOOKS
+void       hydro_internal_test_rng_reset(void);
+#endif
+
 #define GUARDBYTES 17 /* Odd, so that nothing is aligned */
 
 static unsigned int failures;
@@ -102,6 +114,30 @@ enum {
 #endif
 };
 
+static bool         locked;
+static unsigned int lock_count;
+
+#ifdef HYDRO_CUSTOM_RANDOM_LOCK
+void
+hydro_random_custom_lock(void)
+{
+    if (locked) {
+        report(__FILE__, __LINE__, "the DRBG was already locked");
+    }
+    locked = true;
+    lock_count++;
+}
+
+void
+hydro_random_custom_unlock(void)
+{
+    if (!locked) {
+        report(__FILE__, __LINE__, "the DRBG was not locked");
+    }
+    locked = false;
+}
+#endif
+
 static void
 check(bool ok, int misuse, const char *what, const char *file, int line)
 {
@@ -111,6 +147,10 @@ check(bool ok, int misuse, const char *what, const char *file, int line)
     if (misuse != UNSPECIFIED &&
         (misuse_code != misuse || misuse_calls != (misuse != NO_MISUSE ? 1 : 0))) {
         report(file, line, "wrong call to hydro_debug_misuse()");
+    }
+    if (locked) {
+        report(file, line, "the DRBG is still locked");
+        locked = false;
     }
     misuse_calls = 0;
     misuse_code  = NO_MISUSE;
@@ -130,11 +170,27 @@ check_with_memory(bool ok, int misuse, const char *what, const char *file, int l
 #define CHECK_RETURNS(RET, CALL) \
     check_with_memory((CALL) == (RET), NO_MISUSE, #CALL " == " #RET, __FILE__, __LINE__)
 
-#define CHECK_MISUSE(CODE, CALL) \
-    check_with_memory((CALL) == -1, CODE, #CALL " == -1", __FILE__, __LINE__)
+#define CHECK_MISUSE(CODE, CALL)                                                   \
+    do {                                                                           \
+        lock_count = 0;                                                            \
+        check_with_memory((CALL) == -1, CODE, #CALL " == -1", __FILE__, __LINE__); \
+        CHECK(lock_count == 0);                                                    \
+    } while (0)
 
 /* For the size of received data, that isn't a misuse. */
 #define CHECK_REFUSED(CALL) CHECK_MISUSE(NO_MISUSE, CALL)
+
+/* Every draw takes the lock once, so this counts the draws. */
+#ifdef HYDRO_CUSTOM_RANDOM_LOCK
+#    define CHECK_DRAWS(COUNT, CALL)      \
+        do {                              \
+            lock_count = 0;               \
+            CALL;                         \
+            CHECK(lock_count == (COUNT)); \
+        } while (0)
+#else
+#    define CHECK_DRAWS(COUNT, CALL) CALL
+#endif
 
 /* Aborts are caught with longjmp() if the library lets us do it, and in a child process if not. */
 #ifdef HYDRO_CUSTOM_ABORT
@@ -145,6 +201,7 @@ static bool    is_abort_expected;
 void
 hydro_custom_abort(void)
 {
+    locked = false;
     if (is_abort_expected) {
         is_abort_expected = false;
         longjmp(expected_abort, 1);
@@ -203,6 +260,41 @@ check_aborted(pid_t child, int misuse, const char *what, const char *file, int l
         } while (0)
 #endif
 
+#if defined(HYDRO_CUSTOM_RANDOM) || defined(HYDRO_NO_PLATFORM_TRNG)
+static void
+make_seed(uint8_t seed[HYDRO_SEEDBYTES], unsigned int n)
+{
+    int i;
+
+    for (i = 0; i < HYDRO_SEEDBYTES; i++) {
+        seed[i] = (uint8_t) (37 * n + (unsigned int) i + 1);
+    }
+}
+#endif
+
+#ifdef HYDRO_CUSTOM_RANDOM
+static unsigned int entropy_calls;
+#endif
+
+static void
+restart_drbg(void)
+{
+#ifdef HYDRO_NO_PLATFORM_TRNG
+    uint8_t seed[HYDRO_SEEDBYTES];
+#endif
+
+#ifdef HYDRO_TEST_HOOKS
+    hydro_internal_test_rng_reset();
+#endif
+#ifdef HYDRO_CUSTOM_RANDOM
+    entropy_calls = 0;
+#endif
+#ifdef HYDRO_NO_PLATFORM_TRNG
+    make_seed(seed, 0);
+    hydro_random_inject_entropy(seed, sizeof seed);
+#endif
+}
+
 /* SplitMix64, for the inputs. */
 static uint64_t
 prng(void)
@@ -233,6 +325,37 @@ fill(void *mem, size_t len)
     for (i = 0; i < len; i++) {
         bytes[i] = (uint8_t) prng();
     }
+}
+
+static void
+test_random(void)
+{
+    uint8_t out[1000 + 1], out2[16];
+    uint8_t seed[HYDRO_SEEDBYTES] = { 0 };
+    int     i;
+
+    CHECK(hydro_init() == 0);
+    CHECK_DRAWS(0, hydro_random_buf(NULL, 0));
+    CHECK_DRAWS(0, CHECK(hydro_random_uniform(0) == 0 && hydro_random_uniform(1) == 0));
+    CHECK_DRAWS(1, sink = (int) hydro_random_u32());
+    for (i = 0; i < 20; i++) {
+        CHECK_DRAWS(1, CHECK(hydro_random_uniform(0x80000001U) <= 0x80000000U));
+    }
+    memset(out, FILLER, sizeof out);
+    CHECK_DRAWS(1, hydro_random_buf(out, 1000));
+    CHECK(!is_filled(&out[1000 - 16], FILLER, 16) && out[1000] == FILLER);
+    hydro_random_buf(out2, sizeof out2);
+    CHECK(memcmp(out, out2, sizeof out2) != 0);
+
+    memset(out, FILLER, sizeof out);
+    hydro_random_buf_deterministic(out, 300, seed);
+    CHECK(is_filled(&out[300], FILLER, sizeof out - 300));
+    hydro_random_buf_deterministic(NULL, 0, seed);
+    watch(out, sizeof out);
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_random_buf(NULL, 1));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_random_inject_entropy(NULL, 1));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_random_buf_deterministic(NULL, 1, seed));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_random_buf_deterministic(out, 32, NULL));
 }
 
 static void
@@ -484,6 +607,7 @@ typedef struct test_case {
 } test_case;
 
 static const test_case tests[] = {
+    { "random", test_random },
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
     { "pad", test_pad },
@@ -503,6 +627,7 @@ run_test(const test_case *test)
         return;
     }
 #endif
+    restart_drbg();
     test->run();
     CHECK(misuse_calls == 0);
     unwatch();
