@@ -40,6 +40,7 @@ void       hydro_internal_test_rng_reset(void);
 #endif
 
 #define GUARDBYTES 17 /* Odd, so that nothing is aligned */
+#define TAGBYTES   HYDRO_TAGBYTES
 
 static const char ctx[] = "test_api";
 
@@ -469,6 +470,37 @@ test_hash_misuse(void)
 }
 
 static void
+test_kdf(void)
+{
+    uint8_t subkey[HYDRO_KEYBYTES];
+    uint8_t out[40];
+
+    /* Another identifier that would be 0. */
+#if HYDRO_SUITE_ID == 0x01
+    CHECK(hydro_kdf_derive(subkey, 1596434355, ctx, key) == 0 && hydro_header_key_id(subkey) == 1);
+#endif
+    memset(out, FILLER, sizeof out);
+    CHECK(hydro_kdf_derive_bytes(out, 30, 5, ctx, key) == 0 && is_filled(&out[30], FILLER, 10));
+    CHECK(hydro_kdf_derive_bytes(NULL, 0, 5, ctx, key) == 0);
+
+    watch_output(subkey, sizeof subkey);
+    watch_output(out, sizeof out);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_kdf_derive(NULL, 5, ctx, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_kdf_derive(subkey, 5, NULL, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_kdf_derive(subkey, 5, ctx, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_kdf_derive_bytes(NULL, 32, 5, ctx, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_kdf_derive_bytes(out, 32, 5, NULL, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_kdf_derive_bytes(out, 32, 5, ctx, NULL));
+#if SIZE_MAX == UINT64_MAX
+    CHECK_MISUSE(BAD_LENGTH, hydro_kdf_derive_bytes(out, SIZE_MAX - TAGBYTES + 1, 5, ctx, key));
+#endif
+    expect_zeros(subkey, sizeof subkey);
+    CHECK_FAILS(hydro_kdf_derive(subkey, 5, ctx, bad_key));
+    expect_zeros(out, 30);
+    CHECK_FAILS(hydro_kdf_derive_bytes(out, 30, 5, ctx, bad_key));
+}
+
+static void
 test_random(void)
 {
     uint8_t out[1000 + 1], out2[16];
@@ -751,6 +783,7 @@ static const test_case tests[] = {
     { "keys", test_keys },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
+    { "kdf", test_kdf },
     { "random", test_random },
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
