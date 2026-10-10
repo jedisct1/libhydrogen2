@@ -262,3 +262,17 @@ hydro_random_reseed(void)
     HYDRO_INTERNAL_MISUSE_ABORT(BAD_STATE);
 #endif
 }
+
+#ifdef HYDRO_TEST_HOOKS
+void
+hydro_internal_test_rng_set_counter(uint64_t counter)
+{
+    hydro_internal_rng_get()->counter = counter;
+}
+
+void
+hydro_internal_test_rng_reset(void)
+{
+    HYDRO_INTERNAL_WIPE_OBJECT(hydro_internal_rng_get());
+}
+#endif
