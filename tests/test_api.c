@@ -37,6 +37,7 @@
 
 #ifdef HYDRO_TEST_HOOKS
 void       hydro_internal_test_rng_reset(void);
+void       hydro_internal_test_rng_set_counter(uint64_t counter);
 #endif
 
 #define GUARDBYTES 17 /* Odd, so that nothing is aligned */
@@ -286,6 +287,7 @@ make_seed(uint8_t seed[HYDRO_SEEDBYTES], unsigned int n)
 
 #ifdef HYDRO_CUSTOM_RANDOM
 static unsigned int entropy_calls;
+static bool         entropy_fails;
 #endif
 
 static void
@@ -357,6 +359,26 @@ store64_le(uint8_t *out, uint64_t x)
     for (i = 0; i < 8; i++) {
         out[i] = (uint8_t) (x >> (8 * i));
     }
+}
+
+static void
+absorb_with_trailer(hydro_session *session, uint8_t trailer, const uint8_t *in, size_t len)
+{
+    session->st[16] ^= trailer ^ 0x14; /* hydro_session_absorb() adds 0x14 */
+    hydro_session_absorb(session, in, len);
+}
+
+/* Starts a session from any block, even one that the library would refuse to use. */
+static void
+start_raw_session(hydro_session *session, const uint8_t secret[32], const uint8_t *block,
+                  size_t block_len)
+{
+    memset(session, 0, sizeof *session);
+    session->is_keyed    = 1;
+    session->initialized = 1;
+    absorb_with_trailer(session, 0x02, secret, 32);
+    absorb_with_trailer(session, 0x0a, block, block_len);
+    session->squeeze_offset = 0;
 }
 
 static void
@@ -530,6 +552,177 @@ test_random(void)
     CHECK_ABORTS(BAD_ARGUMENT, hydro_random_buf_deterministic(NULL, 1, seed));
     CHECK_ABORTS(BAD_ARGUMENT, hydro_random_buf_deterministic(out, 32, NULL));
 }
+
+#ifdef REPRODUCIBLE_DRBG
+typedef struct drbg_model {
+    hydro_session session;
+    uint64_t      counter;
+} drbg_model;
+
+static void
+model_drbg_seed(drbg_model *model, const uint8_t seed[HYDRO_SEEDBYTES])
+{
+    uint8_t block[9] = { HYDRO_SUITE_ID, 'h', 'y', 'd', 'r', 'o', 'r', 'n', 'g' };
+
+    start_raw_session(&model->session, seed, block, sizeof block);
+    model->counter = 0;
+}
+
+static void
+model_drbg_mix(drbg_model *model, const void *in, size_t len)
+{
+    hydro_session_absorb(&model->session, in, len);
+    hydro_session_ratchet(&model->session);
+}
+
+static void
+model_drbg_draw(drbg_model *model, uint8_t *out, size_t len)
+{
+    uint8_t counter_le[8];
+
+    store64_le(counter_le, model->counter);
+    hydro_session_absorb(&model->session, counter_le, sizeof counter_le);
+    CHECK(hydro_session_squeeze(&model->session, out, len) == 0);
+    hydro_session_ratchet(&model->session);
+    if (model->counter++ == UINT64_MAX) {
+        model_drbg_mix(model, "rng_epoc", 8);
+    }
+}
+
+static uint32_t
+model_drbg_u32(drbg_model *model)
+{
+    uint8_t raw[4];
+
+    model_drbg_draw(model, raw, sizeof raw);
+
+    return raw[0] | (uint32_t) raw[1] << 8 | (uint32_t) raw[2] << 16 | (uint32_t) raw[3] << 24;
+}
+
+static void
+restart_with_model(drbg_model *model)
+{
+    uint8_t seed[HYDRO_SEEDBYTES];
+
+    restart_drbg();
+    make_seed(seed, 0);
+    model_drbg_seed(model, seed);
+#    ifdef HYDRO_NO_PLATFORM_TRNG
+    hydro_session_ratchet(&model->session);
+#    endif
+}
+
+static void
+check_draws(drbg_model *model)
+{
+    /* Draws start after a tag, so 127 - T to 129 - T stop just before, at and just after the end of the first block. */
+    static const size_t lens[] = {
+        1, 4, 32, 127 - HYDRO_TAGBYTES, 128 - HYDRO_TAGBYTES, 129 - HYDRO_TAGBYTES, 1000
+    };
+    uint8_t             out[1000], expected[1000];
+    size_t              i;
+
+    for (i = 0; i < COUNT(lens); i++) {
+        CHECK_DRAWS(1, hydro_random_buf(out, lens[i]));
+        model_drbg_draw(model, expected, lens[i]);
+        CHECK(memcmp(out, expected, lens[i]) == 0);
+    }
+    CHECK(hydro_random_u32() == model_drbg_u32(model));
+}
+
+static void
+test_drbg(void)
+{
+    static const uint32_t bounds[] = { 2, 3, 1000, 0x80000001U, 0xffffffffU };
+    drbg_model            model;
+    uint8_t               in[9000];
+#    ifdef HYDRO_CUSTOM_RANDOM
+    uint8_t seed[HYDRO_SEEDBYTES];
+#    endif
+    uint32_t r;
+    size_t   i, j;
+
+    restart_with_model(&model);
+    CHECK_DRAWS(1, CHECK(hydro_init() == 0));
+    check_draws(&model);
+    CHECK_DRAWS(1, CHECK(hydro_init() == 0));
+    check_draws(&model);
+    for (i = 0; i < COUNT(bounds); i++) {
+        set_context("upper_bound=%lu", (unsigned long) bounds[i]);
+        for (j = 0; j < 50; j++) {
+            do {
+                r = model_drbg_u32(&model);
+            } while (r < ((uint64_t) 1 << 32) % bounds[i]);
+            CHECK(hydro_random_uniform(bounds[i]) == r % bounds[i]);
+        }
+    }
+
+    set_context("mixing");
+    fill(in, sizeof in);
+    hydro_random_inject_entropy(NULL, 0);
+    check_draws(&model);
+    for (i = 1; i <= sizeof in; i = i * 3 + 5) {
+        CHECK_DRAWS(1, hydro_random_inject_entropy(in, i));
+        model_drbg_mix(&model, in, i);
+        check_draws(&model);
+    }
+    CHECK_DRAWS(1, hydro_random_ratchet());
+    hydro_session_ratchet(&model.session);
+    check_draws(&model);
+
+#    ifdef HYDRO_CUSTOM_RANDOM
+    CHECK(entropy_calls == 1);
+    CHECK_DRAWS(1, hydro_random_reseed());
+    CHECK(entropy_calls == 2);
+    make_seed(seed, 1);
+    model_drbg_mix(&model, seed, sizeof seed);
+    model.counter = 0;
+    check_draws(&model);
+#    else
+    CHECK_ABORTS(UNSPECIFIED, hydro_random_reseed());
+#    endif
+}
+
+static void
+test_drbg_counter(void)
+{
+    drbg_model model;
+#    ifdef HYDRO_INTERNAL_RNG_AUTO_RESEED
+    static const uint64_t counters[] = { (uint64_t) 1 << 32, ((uint64_t) 1 << 32) + 1, UINT64_MAX };
+    uint8_t               seed[HYDRO_SEEDBYTES];
+    size_t                i;
+
+    restart_with_model(&model);
+    CHECK(hydro_init() == 0);
+    model.counter = ((uint64_t) 1 << 32) - 1;
+    hydro_internal_test_rng_set_counter(model.counter);
+    CHECK(hydro_random_u32() == model_drbg_u32(&model) && entropy_calls == 1);
+    for (i = 0; i < COUNT(counters); i++) {
+        set_context("counter %zu", i);
+        hydro_internal_test_rng_set_counter(counters[i]);
+        make_seed(seed, entropy_calls);
+        model_drbg_mix(&model, seed, sizeof seed);
+        model.counter = 0;
+        check_draws(&model);
+        CHECK(entropy_calls == i + 2);
+    }
+    hydro_internal_test_rng_set_counter((uint64_t) 1 << 32);
+    entropy_fails = true;
+    CHECK_ABORTS(NO_MISUSE, sink = (int) hydro_random_u32());
+    entropy_fails = false;
+#    else
+    restart_with_model(&model);
+    CHECK(hydro_init() == 0);
+    model.counter = ((uint64_t) 1 << 32) - 2;
+    hydro_internal_test_rng_set_counter(model.counter);
+    check_draws(&model);
+    set_context("last counter");
+    model.counter = UINT64_MAX - 3;
+    hydro_internal_test_rng_set_counter(model.counter);
+    check_draws(&model);
+#    endif
+}
+#endif
 
 static void
 test_bin2hex(void)
@@ -785,6 +978,10 @@ static const test_case tests[] = {
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
     { "random", test_random },
+#ifdef REPRODUCIBLE_DRBG
+    { "drbg", test_drbg },
+    { "drbg_counter", test_drbg_counter },
+#endif
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
     { "pad", test_pad },
