@@ -148,6 +148,37 @@ hydro_random_custom_unlock(void)
 }
 #endif
 
+#ifdef HYDRO_CUSTOM_MEMORY
+void *
+hydro_custom_memcpy(void *dst, const void *src, size_t n)
+{
+    const uintptr_t distance = (uintptr_t) dst - (uintptr_t) src;
+
+    if (n == 0 || distance < n || 0 - distance < n) {
+        report(__FILE__, __LINE__, "memcpy() hook called for nothing, or with an overlap");
+    }
+    return memcpy(dst, src, n);
+}
+
+void *
+hydro_custom_memmove(void *dst, const void *src, size_t n)
+{
+    if (n == 0) {
+        report(__FILE__, __LINE__, "memmove() hook called for nothing");
+    }
+    return memmove(dst, src, n);
+}
+
+void *
+hydro_custom_memset(void *dst, int c, size_t n)
+{
+    if (n == 0) {
+        report(__FILE__, __LINE__, "memset() hook called for nothing");
+    }
+    return memset(dst, c, n);
+}
+#endif
+
 static void
 check(bool ok, int misuse, const char *what, const char *file, int line)
 {
