@@ -845,6 +845,19 @@ test_drbg_failures(void)
 #    endif
 
 #    if !HYDRO_INTERNAL_STRICT_C99
+static void
+run_in_child(void (*run)(int), int call)
+{
+    const pid_t child  = fork();
+    int         status = 0;
+
+    if (child == 0) {
+        failures = 0;
+        run(call);
+        _exit(failures > 0 ? 1 : 0);
+    }
+    CHECK(child > 0 && waitpid(child, &status, 0) == child && status == 0);
+}
 
 #        ifdef HYDRO_CUSTOM_RANDOM
 static void
@@ -858,7 +871,48 @@ check_without_entropy(int call)
     check_first_call(call);
 }
 #        endif
+
+static void
+test_drbg_fork(void)
+{
+    drbg_model parent;
+    size_t     i;
+
+    restart_with_model(&parent);
+    check_draws(&parent);
+    for (i = 0; i < COUNT(first_calls); i++) {
+        run_in_child(check_first_call, first_calls[i]);
+        check_draws(&parent);
+    }
+#        ifdef HYDRO_CUSTOM_RANDOM
+    run_in_child(check_without_entropy, FIRST_DRAW);
+    check_draws(&parent);
+#        endif
+}
 #    endif
+#endif
+
+#if !HYDRO_INTERNAL_STRICT_C99 && !defined(HYDRO_TEST_HOOKS) && !defined(HYDRO_NO_PLATFORM_TRNG)
+static void
+test_fork(void)
+{
+    uint8_t out[32], child_out[32];
+    int     fds[2];
+    pid_t   child;
+
+    CHECK(hydro_init() == 0 && pipe(fds) == 0);
+    child = fork();
+    if (child == 0) {
+        hydro_random_buf(out, sizeof out);
+        _exit(write(fds[1], out, sizeof out) == (ssize_t) sizeof out ? 0 : 1);
+    }
+    CHECK(read(fds[0], child_out, sizeof child_out) == (ssize_t) sizeof child_out);
+    CHECK(waitpid(child, NULL, 0) == child);
+    close(fds[0]);
+    close(fds[1]);
+    hydro_random_buf(out, sizeof out);
+    CHECK(memcmp(out, child_out, sizeof out) != 0);
+}
 #endif
 
 static void
@@ -1122,6 +1176,12 @@ static const test_case tests[] = {
 #    ifdef HYDRO_CUSTOM_RANDOM
     { "drbg_failures", test_drbg_failures },
 #    endif
+#    if !HYDRO_INTERNAL_STRICT_C99
+    { "drbg_fork", test_drbg_fork },
+#    endif
+#endif
+#if !HYDRO_INTERNAL_STRICT_C99 && !defined(HYDRO_TEST_HOOKS) && !defined(HYDRO_NO_PLATFORM_TRNG)
+    { "fork", test_fork },
 #endif
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
