@@ -51,9 +51,11 @@ $(BUILD)/libhydrogen.a: $(BUILD)/hydrogen.o
 	$(AR) rcs $@ $<
 
 # What test_api.c can check depends on how the library is configured.
-APICONFIGS = default fork
+APICONFIGS = default fork custom
 $(BUILD)/test_api_default:   APIDEFS =
 $(BUILD)/test_api_fork:      APIDEFS = $(TESTDEFS) -DHYDRO_DEBUG_MISUSE
+$(BUILD)/test_api_custom:    APIDEFS = $(APIHOOKS) -DHYDRO_CUSTOM_RANDOM \
+                                       -DHYDRO_INTERNAL_RNG_AUTO_RESEED=1
 $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 	$(CC) $(ALL) $(APIDEFS) hydrogen.c $< -lpthread -o $@
 

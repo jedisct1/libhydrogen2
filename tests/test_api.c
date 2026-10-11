@@ -288,6 +288,17 @@ make_seed(uint8_t seed[HYDRO_SEEDBYTES], unsigned int n)
 #ifdef HYDRO_CUSTOM_RANDOM
 static unsigned int entropy_calls;
 static bool         entropy_fails;
+
+int
+hydro_random_custom_fill(uint8_t seed[HYDRO_SEEDBYTES])
+{
+    if (entropy_fails) {
+        return 1;
+    }
+    make_seed(seed, entropy_calls++);
+
+    return 0;
+}
 #endif
 
 static void
@@ -683,6 +694,91 @@ test_drbg(void)
 #    endif
 }
 
+/*
+ * What is called first, in a process where the DRBG doesn't have a seed yet.
+ * The other values are how many bytes of entropy to inject.
+ */
+enum { FIRST_INIT = -4, FIRST_DRAW, FIRST_RATCHET, FIRST_RESEED };
+
+#    ifdef HYDRO_CUSTOM_RANDOM
+static const int first_calls[] = { FIRST_INIT, FIRST_DRAW, FIRST_RATCHET, FIRST_RESEED, 0, 8, 33 };
+
+static void
+check_first_call(int call)
+{
+    const unsigned int n = entropy_calls;
+    drbg_model         model;
+    uint8_t            seed[HYDRO_SEEDBYTES];
+    uint8_t            in[33];
+
+    set_context("first call: %d", call);
+    fill(in, sizeof in);
+    hydro_random_buf(NULL, 0);
+    CHECK(hydro_random_uniform(1) == 0 && entropy_calls == n);
+    make_seed(seed, n);
+    model_drbg_seed(&model, seed);
+    if (call == FIRST_INIT) {
+        CHECK(hydro_init() == 0);
+    } else if (call == FIRST_RATCHET) {
+        hydro_random_ratchet();
+        hydro_session_ratchet(&model.session);
+    } else if (call == FIRST_RESEED) {
+        hydro_random_reseed();
+    } else if (call >= 0) {
+        hydro_random_inject_entropy(in, (size_t) call);
+        if (call > 0) {
+            model_drbg_mix(&model, in, (size_t) call);
+        }
+    }
+    check_draws(&model);
+    CHECK(entropy_calls == n + 1);
+}
+#    else
+static const int first_calls[] = { 32, 33 };
+
+static void
+check_first_call(int call)
+{
+    drbg_model model;
+    uint8_t    in[33];
+
+    set_context("first call: %d", call);
+    fill(in, sizeof in);
+    hydro_random_buf(NULL, 0);
+    CHECK(hydro_random_uniform(1) == 0);
+    CHECK_ABORTS(BAD_STATE, sink = (int) hydro_random_u32());
+    CHECK_ABORTS(BAD_STATE, hydro_random_buf(in, 1));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_random_buf(NULL, 1));
+    CHECK_ABORTS(BAD_STATE, hydro_random_ratchet());
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_keygen(NULL));
+    CHECK_ABORTS(UNSPECIFIED, hydro_random_reseed());
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_random_inject_entropy(NULL, 1));
+    CHECK_ABORTS(UNSPECIFIED, hydro_random_inject_entropy(NULL, 0));
+    CHECK_ABORTS(UNSPECIFIED, hydro_random_inject_entropy(in, 31));
+    CHECK(hydro_init() == -1);
+
+    hydro_random_inject_entropy(in, (size_t) call);
+    CHECK(hydro_init() == 0);
+    model_drbg_seed(&model, in);
+    if (call > 32) {
+        hydro_session_absorb(&model.session, &in[32], (size_t) call - 32);
+    }
+    hydro_session_ratchet(&model.session);
+    check_draws(&model);
+}
+#    endif
+
+static void
+test_drbg_first_call(void)
+{
+    size_t i;
+
+    for (i = 0; i < COUNT(first_calls); i++) {
+        hydro_internal_test_rng_reset();
+        check_first_call(first_calls[i]);
+    }
+}
+
 static void
 test_drbg_counter(void)
 {
@@ -722,6 +818,47 @@ test_drbg_counter(void)
     check_draws(&model);
 #    endif
 }
+
+#    ifdef HYDRO_CUSTOM_RANDOM
+static void
+test_drbg_failures(void)
+{
+    uint8_t out[HYDRO_SEEDBYTES] = { 0 };
+
+    hydro_internal_test_rng_reset();
+    entropy_fails = true;
+    CHECK(hydro_init() == -1);
+    CHECK_ABORTS(NO_MISUSE, sink = (int) hydro_random_u32());
+    CHECK_ABORTS(NO_MISUSE, hydro_random_buf(out, sizeof out));
+    CHECK_ABORTS(NO_MISUSE, hydro_random_inject_entropy(NULL, 0));
+    CHECK_ABORTS(NO_MISUSE, hydro_random_ratchet());
+    CHECK_ABORTS(NO_MISUSE, hydro_random_reseed());
+    entropy_fails = false;
+
+    check_first_call(FIRST_INIT);
+    entropy_fails = true;
+    CHECK(hydro_init() == 0);
+    sink = (int) hydro_random_u32();
+    CHECK_ABORTS(NO_MISUSE, hydro_random_reseed());
+    entropy_fails = false;
+}
+#    endif
+
+#    if !HYDRO_INTERNAL_STRICT_C99
+
+#        ifdef HYDRO_CUSTOM_RANDOM
+static void
+check_without_entropy(int call)
+{
+    set_context("no entropy in the child");
+    entropy_fails = true;
+    CHECK_ABORTS(NO_MISUSE, hydro_random_ratchet());
+    CHECK(hydro_init() == -1);
+    entropy_fails = false;
+    check_first_call(call);
+}
+#        endif
+#    endif
 #endif
 
 static void
@@ -980,7 +1117,11 @@ static const test_case tests[] = {
     { "random", test_random },
 #ifdef REPRODUCIBLE_DRBG
     { "drbg", test_drbg },
+    { "drbg_first_call", test_drbg_first_call },
     { "drbg_counter", test_drbg_counter },
+#    ifdef HYDRO_CUSTOM_RANDOM
+    { "drbg_failures", test_drbg_failures },
+#    endif
 #endif
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
