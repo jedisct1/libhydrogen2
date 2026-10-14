@@ -251,6 +251,17 @@ hydro_internal_decrypt_check(const hydro_session *session, const void *m, size_t
     return hydro_internal_session_keyed(session) ? 0 : HYDRO_INTERNAL_MISUSE(BAD_STATE);
 }
 
+static int
+hydro_internal_detached_check(const hydro_session *session, const void *buf, size_t buf_len,
+                              const uint8_t *tag, const void *ad, size_t adlen)
+{
+    if (session == NULL || tag == NULL || (buf == NULL && buf_len > 0) ||
+        (ad == NULL && adlen > 0)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    return hydro_internal_session_keyed(session) ? 0 : HYDRO_INTERNAL_MISUSE(BAD_STATE);
+}
+
 int
 hydro_session_encrypt(hydro_session *session, uint8_t *c, size_t c_maxlen, const void *m,
                       size_t mlen, const void *ad, size_t adlen)
@@ -259,6 +270,20 @@ hydro_session_encrypt(hydro_session *session, uint8_t *c, size_t c_maxlen, const
         return -1;
     }
     hydro_internal_seal(session->st, c, m, mlen, ad, adlen);
+    hydro_internal_session_rewind(session, HYDRO_TAGBYTES);
+
+    return 0;
+}
+
+int
+hydro_session_encrypt_detached(hydro_session *session, void *buf, size_t buf_len,
+                               uint8_t tag[HYDRO_TAGBYTES], const void *ad, size_t adlen)
+{
+    if (hydro_internal_detached_check(session, buf, buf_len, tag, ad, adlen) != 0) {
+        return -1;
+    }
+    hydro_internal_bo_encrypt(session->st, hydro_internal_out(buf, buf_len), buf_len,
+                              hydro_internal_in(ad, adlen), adlen, tag);
     hydro_internal_session_rewind(session, HYDRO_TAGBYTES);
 
     return 0;
@@ -278,6 +303,31 @@ hydro_session_decrypt(hydro_session *session, void *m, size_t m_maxlen, const ui
     ok = hydro_internal_open(st, m, c, clen, ad, adlen, 1U);
     if (ok == 1U) {
         hydro_internal_session_commit(session, st);
+    }
+    hydro_internal_wipe_lanes(st, 25);
+
+    return ok == 1U ? 0 : -1;
+}
+
+int
+hydro_session_decrypt_detached(hydro_session *session, void *buf, size_t buf_len,
+                               const uint8_t tag[HYDRO_TAGBYTES], const void *ad,
+                               size_t adlen)
+{
+    uint8_t *out;
+    uint64_t st[25];
+    uint32_t ok;
+
+    if (hydro_internal_detached_check(session, buf, buf_len, tag, ad, adlen) != 0) {
+        return -1;
+    }
+    out = hydro_internal_out(buf, buf_len);
+    hydro_internal_copy_lanes(st, session->st, 25);
+    ok = hydro_internal_bo_decrypt(st, out, buf_len, hydro_internal_in(ad, adlen), adlen, tag);
+    if (ok == 1U) {
+        hydro_internal_session_commit(session, st);
+    } else {
+        hydro_internal_memset(out, 0, buf_len);
     }
     hydro_internal_wipe_lanes(st, 25);
 
