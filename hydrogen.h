@@ -178,6 +178,27 @@ int  hydro_session_init_key(hydro_session *session,
 
 /* ------------------------------------------------------------------------ */
 
+int hydro_session_encrypt(hydro_session *session,
+                          uint8_t       *c,
+                          size_t         c_maxlen,
+                          const void    *m,
+                          size_t         mlen,
+                          const void    *ad,
+                          size_t         adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_session_decrypt(hydro_session *session,
+                          void          *m,
+                          size_t         m_maxlen,
+                          const uint8_t *c,
+                          size_t         clen,
+                          const void    *ad,
+                          size_t         adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
+
+/* ------------------------------------------------------------------------ */
+
 void hydro_session_absorb(hydro_session *session,
                           const void    *data,
                           size_t         data_len);

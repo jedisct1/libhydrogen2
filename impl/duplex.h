@@ -9,6 +9,9 @@
 #define HYDRO_INTERNAL_TRAILER_INIT      0x06
 #define HYDRO_INTERNAL_TRAILER_RATCHET   0x07
 #define HYDRO_INTERNAL_TRAILER_AD_ONLY   0x0c
+#define HYDRO_INTERNAL_TRAILER_AD        0x0d
+#define HYDRO_INTERNAL_TRAILER_TAG       0x1d
+#define HYDRO_INTERNAL_TRAILER_MESSAGE   0x1e
 
 static inline uint64_t
 hydro_internal_trailer_lane(uint8_t trailer, bool full)

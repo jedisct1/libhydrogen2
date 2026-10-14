@@ -39,12 +39,130 @@ hydro_internal_keyed_setup(uint64_t st[25], const uint8_t key[HYDRO_KEYBYTES], u
                                 block, sizeof block, HYDRO_INTERNAL_TRAILER_INIT);
 }
 
+/* `inner` is the end of the state before the message was absorbed. */
+static void
+hydro_internal_bo_xor(const uint64_t inner[HYDRO_INTERNAL_INNERLANES],
+                      const uint8_t tag[HYDRO_TAGBYTES], uint8_t *buf, size_t len)
+{
+    uint64_t st[25];
+
+    hydro_internal_copy_lanes(&st[16], inner, HYDRO_INTERNAL_INNERLANES);
+    hydro_internal_absorb_chunk(st, tag, HYDRO_TAGBYTES, HYDRO_INTERNAL_TRAILER_TAG);
+    hydro_internal_deck_xor_final(st, buf, len);
+}
+
+/* The right tag is never copied, so there is nothing to wipe. */
+static uint32_t
+hydro_internal_tag_ok(const uint64_t st[25], const uint8_t tag[HYDRO_TAGBYTES])
+{
+    uint64_t diff = 0;
+    uint32_t ok;
+    size_t   i;
+
+    for (i = 0; i < HYDRO_TAGBYTES / 8; i++) {
+        diff |= st[i] ^ hydro_internal_load64_le(&tag[8 * i]);
+    }
+    ok = ~hydro_internal_ct_nonzero_mask((uint32_t) (diff | diff >> 32), hydro_internal_optblocker);
+    ok &= 1U;
+
+    return ok;
+}
+
+/*
+ * Deck-BO: the tag comes from the message, and the keystream comes from the tag.
+ * Both functions work in place, and `st` is then ready for the next message.
+ */
+static void
+hydro_internal_bo_encrypt(uint64_t st[25], uint8_t *buf, size_t len, const uint8_t *ad,
+                          size_t adlen, uint8_t tag[HYDRO_TAGBYTES])
+{
+    uint64_t inner[HYDRO_INTERNAL_INNERLANES];
+
+    if (len == 0) {
+        hydro_internal_deck_absorb(st, ad, adlen, HYDRO_INTERNAL_TRAILER_AD_ONLY);
+        hydro_internal_extract(tag, HYDRO_TAGBYTES, st, 0);
+        return;
+    }
+    if (adlen > 0) {
+        hydro_internal_deck_absorb(st, ad, adlen, HYDRO_INTERNAL_TRAILER_AD);
+    }
+    hydro_internal_copy_lanes(inner, &st[16], HYDRO_INTERNAL_INNERLANES);
+    hydro_internal_deck_absorb(st, buf, len, HYDRO_INTERNAL_TRAILER_MESSAGE);
+    hydro_internal_extract(tag, HYDRO_TAGBYTES, st, 0);
+    hydro_internal_bo_xor(inner, tag, buf, len);
+    hydro_internal_wipe_lanes(inner, HYDRO_INTERNAL_INNERLANES);
+}
+
+/* The buffer is decrypted even if the tag is wrong. */
+static uint32_t
+hydro_internal_bo_decrypt(uint64_t st[25], uint8_t *buf, size_t len, const uint8_t *ad,
+                          size_t adlen, const uint8_t tag[HYDRO_TAGBYTES])
+{
+    if (len == 0) {
+        hydro_internal_deck_absorb(st, ad, adlen, HYDRO_INTERNAL_TRAILER_AD_ONLY);
+    } else {
+        if (adlen > 0) {
+            hydro_internal_deck_absorb(st, ad, adlen, HYDRO_INTERNAL_TRAILER_AD);
+        }
+        hydro_internal_bo_xor(&st[16], tag, buf, len);
+        hydro_internal_deck_absorb(st, buf, len, HYDRO_INTERNAL_TRAILER_MESSAGE);
+    }
+    return hydro_internal_tag_ok(st, tag);
+}
+
+static void
+hydro_internal_seal(uint64_t st[25], uint8_t *c, const void *m, size_t mlen, const void *ad,
+                    size_t adlen)
+{
+    uint8_t *out = hydro_internal_out(c, mlen + HYDRO_TAGBYTES);
+
+    if ((const void *) c != m) {
+        hydro_internal_memcpy(out, hydro_internal_in(m, mlen), mlen);
+    }
+    hydro_internal_bo_encrypt(st, out, mlen, hydro_internal_in(ad, adlen), adlen, &out[mlen]);
+}
+
+/*
+ * Returns 1 if the tag is right and `allowed` is 1.
+ * If not, it erases `m` and returns 0.
+ */
+static uint32_t
+hydro_internal_open(uint64_t st[25], void *m, const uint8_t *c, size_t clen, const void *ad,
+                    size_t adlen, uint32_t allowed)
+{
+    const size_t   mlen = clen - HYDRO_TAGBYTES;
+    const uint8_t *in   = hydro_internal_in(c, clen);
+    uint8_t       *out  = hydro_internal_out(m, mlen);
+    uint8_t        tag[HYDRO_TAGBYTES];
+    uint32_t       ok;
+
+    hydro_internal_memcpy(tag, &in[mlen], sizeof tag);
+    if (m != (const void *) c) {
+        hydro_internal_memcpy(out, in, mlen);
+    }
+    ok = hydro_internal_bo_decrypt(st, out, mlen, hydro_internal_in(ad, adlen), adlen, tag);
+    ok &= allowed;
+    if (ok == 0) {
+        hydro_internal_memset(out, 0, mlen);
+    }
+
+    return ok;
+}
+
+/* After a message, the output starts with its tag, so that part is skipped. */
 static void
 hydro_internal_session_rewind(hydro_session *session, uint64_t squeeze_offset)
 {
     hydro_internal_wipe_lanes(session->squeezer, 25);
     session->squeeze_offset = squeeze_offset;
     session->has_squeezer   = 0;
+}
+
+static void
+hydro_internal_session_commit(hydro_session *session, const uint64_t st[25])
+{
+    hydro_internal_copy_lanes(session->st, st, 25);
+    hydro_internal_session_rewind(session, HYDRO_TAGBYTES);
 }
 
 static void
@@ -63,6 +181,12 @@ hydro_internal_session_setup(hydro_session *session, const uint8_t *key, size_t 
     hydro_internal_duplex_setup(session->st, key, key_len, block, block_len,
                                 HYDRO_INTERNAL_TRAILER_INIT);
     hydro_internal_session_start(session, is_keyed);
+}
+
+static inline bool
+hydro_internal_session_keyed(const hydro_session *session)
+{
+    return session->initialized == 1 && session->is_keyed == 1;
 }
 
 void
@@ -99,6 +223,65 @@ hydro_session_init_key(hydro_session *session, const char ctx[HYDRO_CONTEXTBYTES
     hydro_internal_session_start(session, true);
 
     return 0;
+}
+
+static int
+hydro_internal_encrypt_check(const hydro_session *session, const uint8_t *c, size_t c_maxlen,
+                             const void *m, size_t mlen, const void *ad, size_t adlen)
+{
+    if (session == NULL || c == NULL || (m == NULL && mlen > 0) || (ad == NULL && adlen > 0)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (c_maxlen < HYDRO_TAGBYTES || mlen > c_maxlen - HYDRO_TAGBYTES) {
+        return HYDRO_INTERNAL_MISUSE(BAD_LENGTH);
+    }
+    return hydro_internal_session_keyed(session) ? 0 : HYDRO_INTERNAL_MISUSE(BAD_STATE);
+}
+
+static int
+hydro_internal_decrypt_check(const hydro_session *session, const void *m, size_t m_maxlen,
+                             const uint8_t *c, size_t clen, const void *ad, size_t adlen)
+{
+    if (session == NULL || c == NULL || (m == NULL && m_maxlen > 0) || (ad == NULL && adlen > 0)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (clen < HYDRO_TAGBYTES || clen - HYDRO_TAGBYTES > m_maxlen) {
+        return -1;
+    }
+    return hydro_internal_session_keyed(session) ? 0 : HYDRO_INTERNAL_MISUSE(BAD_STATE);
+}
+
+int
+hydro_session_encrypt(hydro_session *session, uint8_t *c, size_t c_maxlen, const void *m,
+                      size_t mlen, const void *ad, size_t adlen)
+{
+    if (hydro_internal_encrypt_check(session, c, c_maxlen, m, mlen, ad, adlen) != 0) {
+        return -1;
+    }
+    hydro_internal_seal(session->st, c, m, mlen, ad, adlen);
+    hydro_internal_session_rewind(session, HYDRO_TAGBYTES);
+
+    return 0;
+}
+
+int
+hydro_session_decrypt(hydro_session *session, void *m, size_t m_maxlen, const uint8_t *c,
+                      size_t clen, const void *ad, size_t adlen)
+{
+    uint64_t st[25];
+    uint32_t ok;
+
+    if (hydro_internal_decrypt_check(session, m, m_maxlen, c, clen, ad, adlen) != 0) {
+        return -1;
+    }
+    hydro_internal_copy_lanes(st, session->st, 25);
+    ok = hydro_internal_open(st, m, c, clen, ad, adlen, 1U);
+    if (ok == 1U) {
+        hydro_internal_session_commit(session, st);
+    }
+    hydro_internal_wipe_lanes(st, 25);
+
+    return ok == 1U ? 0 : -1;
 }
 
 void
