@@ -1,6 +1,7 @@
 #define HYDRO_INTERNAL_MODE_DETERMINISTIC  0x01
 #define HYDRO_INTERNAL_MODE_KEY_ONLY       0x02
 #define HYDRO_INTERNAL_MODE_AUTO_NONCE     0x03
+#define HYDRO_INTERNAL_MODE_EXPLICIT_NONCE 0x04
 #define HYDRO_INTERNAL_MODE_HASH_UNKEYED   0x0a
 #define HYDRO_INTERNAL_MODE_HASH_KEYED     0x0b
 #define HYDRO_INTERNAL_MODE_KDF            0x0c
@@ -308,6 +309,26 @@ hydro_session_open(hydro_session *session, const uint8_t *header_in, size_t head
                    const char ctx[HYDRO_CONTEXTBYTES], const uint8_t key[HYDRO_KEYBYTES])
 {
     return hydro_session_open_keyring(session, header_in, header_in_len, ctx, key, 1);
+}
+
+int
+hydro_session_init_with_nonce(hydro_session *session, const char ctx[HYDRO_CONTEXTBYTES],
+                              const uint8_t key[HYDRO_KEYBYTES], const void *nonce,
+                              size_t nonce_len)
+{
+    if (session == NULL || ctx == NULL || key == NULL || (nonce == NULL && nonce_len > 0)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (key[0] != HYDRO_SUITE_ID) {
+        hydro_session_wipe(session);
+        return -1;
+    }
+    hydro_internal_keyed_setup(session->st, key, HYDRO_INTERNAL_MODE_EXPLICIT_NONCE, ctx);
+    hydro_internal_deck_absorb(session->st, hydro_internal_in(nonce, nonce_len), nonce_len,
+                               HYDRO_INTERNAL_TRAILER_INIT);
+    hydro_internal_session_start(session, true);
+
+    return 0;
 }
 
 static int

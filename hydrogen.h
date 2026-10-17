@@ -200,6 +200,13 @@ int  hydro_session_open_keyring(hydro_session *session,
                                 size_t         key_count)
     HYDRO_WARN_UNUSED_RESULT;
 
+int  hydro_session_init_with_nonce(hydro_session *session,
+                                   const char     ctx[HYDRO_CONTEXTBYTES],
+                                   const uint8_t  key[HYDRO_KEYBYTES],
+                                   const void    *nonce,
+                                   size_t         nonce_len)
+    HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 
