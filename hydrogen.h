@@ -157,6 +157,10 @@ void     hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id
 
 /* ------------------------------------------------------------------------ */
 
+#define HYDRO_SESSION_NONCEBYTES    24
+#define HYDRO_SESSION_HEADERBYTES   (HYDRO_HEADERBYTES + HYDRO_SESSION_NONCEBYTES + \
+                                     HYDRO_TAGBYTES)
+
 typedef struct hydro_session {
     uint64_t st[25];
     uint64_t squeezer[25];
@@ -173,6 +177,20 @@ void hydro_session_init_deterministic(hydro_session *session,
 int  hydro_session_init_key(hydro_session *session,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int  hydro_session_init(hydro_session *session,
+                        uint8_t        header_out[HYDRO_SESSION_HEADERBYTES],
+                        const char     ctx[HYDRO_CONTEXTBYTES],
+                        const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int  hydro_session_open_keyring(hydro_session *session,
+                                const uint8_t *header_in,
+                                size_t         header_in_len,
+                                const char     ctx[HYDRO_CONTEXTBYTES],
+                                const uint8_t *keys,
+                                size_t         key_count)
     HYDRO_WARN_UNUSED_RESULT;
 
 

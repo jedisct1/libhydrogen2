@@ -1,3 +1,11 @@
+static inline bool
+hydro_internal_header_match(const uint8_t header[HYDRO_HEADERBYTES],
+                            const uint8_t key[HYDRO_HEADERBYTES])
+{
+    return key[0] == HYDRO_SUITE_ID &&
+           hydro_internal_ct_equal(header, key, HYDRO_HEADERBYTES) == 1U;
+}
+
 /* 0 is for anonymous keys. */
 static inline uint32_t
 hydro_internal_nonzero_key_id(const uint8_t raw_id[4])
@@ -12,6 +20,12 @@ hydro_internal_header_set(uint8_t header[HYDRO_HEADERBYTES], uint32_t key_id)
 {
     header[0] = HYDRO_SUITE_ID;
     hydro_internal_store32_le(&header[1], key_id);
+}
+
+static inline bool
+hydro_internal_count_ok(size_t count, size_t elem_bytes)
+{
+    return count >= 1 && count <= SIZE_MAX / elem_bytes;
 }
 
 uint8_t

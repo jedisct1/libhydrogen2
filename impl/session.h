@@ -1,10 +1,12 @@
 #define HYDRO_INTERNAL_MODE_DETERMINISTIC  0x01
 #define HYDRO_INTERNAL_MODE_KEY_ONLY       0x02
+#define HYDRO_INTERNAL_MODE_AUTO_NONCE     0x03
 #define HYDRO_INTERNAL_MODE_HASH_UNKEYED   0x0a
 #define HYDRO_INTERNAL_MODE_HASH_KEYED     0x0b
 #define HYDRO_INTERNAL_MODE_KDF            0x0c
 
 #define HYDRO_INTERNAL_INITBYTES       (HYDRO_HEADERBYTES + 1 + HYDRO_CONTEXTBYTES)
+#define HYDRO_INTERNAL_INIT_NONCEBYTES (HYDRO_INTERNAL_INITBYTES + HYDRO_SESSION_NONCEBYTES)
 
 static void
 hydro_internal_init_block(uint8_t       block[HYDRO_INTERNAL_INITBYTES],
@@ -35,6 +37,19 @@ hydro_internal_keyed_setup(uint64_t st[25], const uint8_t key[HYDRO_KEYBYTES], u
     uint8_t block[HYDRO_INTERNAL_INITBYTES];
 
     hydro_internal_init_block(block, key, mode, ctx);
+    hydro_internal_duplex_setup(st, &key[HYDRO_HEADERBYTES], HYDRO_KEYBYTES - HYDRO_HEADERBYTES,
+                                block, sizeof block, HYDRO_INTERNAL_TRAILER_INIT);
+}
+
+static void
+hydro_internal_nonce_setup(uint64_t st[25], const uint8_t key[HYDRO_KEYBYTES], uint8_t mode,
+                           const char    ctx[HYDRO_CONTEXTBYTES],
+                           const uint8_t nonce[HYDRO_SESSION_NONCEBYTES])
+{
+    uint8_t block[HYDRO_INTERNAL_INIT_NONCEBYTES];
+
+    hydro_internal_init_block(block, key, mode, ctx);
+    hydro_internal_memcpy(&block[HYDRO_INTERNAL_INITBYTES], nonce, HYDRO_SESSION_NONCEBYTES);
     hydro_internal_duplex_setup(st, &key[HYDRO_HEADERBYTES], HYDRO_KEYBYTES - HYDRO_HEADERBYTES,
                                 block, sizeof block, HYDRO_INTERNAL_TRAILER_INIT);
 }
@@ -223,6 +238,69 @@ hydro_session_init_key(hydro_session *session, const char ctx[HYDRO_CONTEXTBYTES
     hydro_internal_session_start(session, true);
 
     return 0;
+}
+
+int
+hydro_session_init(hydro_session *session, uint8_t header_out[HYDRO_SESSION_HEADERBYTES],
+                   const char ctx[HYDRO_CONTEXTBYTES], const uint8_t key[HYDRO_KEYBYTES])
+{
+    uint8_t *nonce;
+
+    if (session == NULL || header_out == NULL || ctx == NULL || key == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (key[0] != HYDRO_SUITE_ID) {
+        hydro_session_wipe(session);
+        hydro_internal_wipe(header_out, HYDRO_SESSION_HEADERBYTES);
+        return -1;
+    }
+    nonce = &header_out[HYDRO_HEADERBYTES];
+    hydro_internal_memcpy(header_out, key, HYDRO_HEADERBYTES);
+    hydro_random_buf(nonce, HYDRO_SESSION_NONCEBYTES);
+    hydro_internal_nonce_setup(session->st, key, HYDRO_INTERNAL_MODE_AUTO_NONCE, ctx, nonce);
+    hydro_internal_session_start(session, true);
+
+    return hydro_session_encrypt_detached(session, NULL, 0, &nonce[HYDRO_SESSION_NONCEBYTES], NULL,
+                                          0);
+}
+
+int
+hydro_session_open_keyring(hydro_session *session, const uint8_t *header_in, size_t header_in_len,
+                           const char ctx[HYDRO_CONTEXTBYTES], const uint8_t *keys,
+                           size_t key_count)
+{
+    const uint8_t *header;
+    const uint8_t *nonce;
+    const uint8_t *tag;
+    const uint8_t *ring;
+    size_t         i;
+
+    if (session == NULL || header_in == NULL || ctx == NULL || keys == NULL ||
+        !hydro_internal_count_ok(key_count, HYDRO_KEYBYTES)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (header_in_len != HYDRO_SESSION_HEADERBYTES) {
+        return -1;
+    }
+    header = hydro_internal_in(header_in, header_in_len);
+    nonce  = &header[HYDRO_HEADERBYTES];
+    tag    = &header[HYDRO_HEADERBYTES + HYDRO_SESSION_NONCEBYTES];
+    ring   = hydro_internal_in(keys, key_count * HYDRO_KEYBYTES);
+    for (i = 0; i < key_count; i++) {
+        const uint8_t *key = &ring[i * HYDRO_KEYBYTES];
+
+        if (!hydro_internal_header_match(header, key)) {
+            continue;
+        }
+        hydro_internal_nonce_setup(session->st, key, HYDRO_INTERNAL_MODE_AUTO_NONCE, ctx, nonce);
+        hydro_internal_session_start(session, true);
+        if (hydro_session_decrypt_detached(session, NULL, 0, tag, NULL, 0) == 0) {
+            return 0;
+        }
+    }
+    hydro_session_wipe(session);
+
+    return -1;
 }
 
 static int
