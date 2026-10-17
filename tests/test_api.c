@@ -110,6 +110,7 @@ watch_output(void *mem, size_t len)
     watch(mem, len);
 }
 
+/* NO_MISUSE is what authentication and parse failures must report. */
 enum {
     UNSPECIFIED = -1,
     NO_MISUSE   = 0,
@@ -393,6 +394,21 @@ make_key(uint8_t out[HYDRO_KEYBYTES], uint8_t n, uint32_t key_id)
     hydro_header_set_key_id(out, key_id);
 }
 
+static bool
+same_session(const hydro_session *a, const hydro_session *b)
+{
+    return memcmp(a, b, sizeof *a) == 0;
+}
+
+static bool
+is_at_offset(const hydro_session *session, bool is_keyed, uint64_t squeeze_offset)
+{
+    return session->initialized == 1 && session->is_keyed == (is_keyed ? 1 : 0) &&
+           session->squeeze_offset == squeeze_offset && session->has_squeezer == 0 &&
+           is_filled(session->squeezer, 0, sizeof session->squeezer) &&
+           is_filled(session->reserved, 0, sizeof session->reserved);
+}
+
 static void
 store64_le(uint8_t *out, uint64_t x)
 {
@@ -424,6 +440,21 @@ start_raw_session(hydro_session *session, const uint8_t secret[32], const uint8_
 }
 
 static void
+start_with_nonce(hydro_session *session, uint8_t prefix[HYDRO_HEADERBYTES + 24], uint8_t mode,
+                 const char *mode_ctx, const uint8_t any_key[HYDRO_KEYBYTES])
+{
+    uint8_t block[HYDRO_HEADERBYTES + 1 + HYDRO_CONTEXTBYTES + 24];
+
+    memcpy(prefix, any_key, HYDRO_HEADERBYTES);
+    fill(&prefix[HYDRO_HEADERBYTES], 24);
+    memcpy(block, any_key, HYDRO_HEADERBYTES);
+    block[5] = mode;
+    memcpy(&block[6], mode_ctx, HYDRO_CONTEXTBYTES);
+    memcpy(&block[14], &prefix[HYDRO_HEADERBYTES], 24);
+    start_raw_session(session, &any_key[HYDRO_HEADERBYTES], block, sizeof block);
+}
+
+static void
 test_keys(void)
 {
     uint8_t new_key[HYDRO_KEYBYTES] = { 0 };
@@ -450,6 +481,94 @@ test_keys(void)
     CHECK_ABORTS(BAD_ARGUMENT, sink = hydro_header_suite_id(NULL));
     CHECK_ABORTS(BAD_ARGUMENT, sink = (int) hydro_header_key_id(NULL));
     CHECK_ABORTS(BAD_ARGUMENT, hydro_header_set_key_id(NULL, 1));
+}
+
+static void
+test_session_init(void)
+{
+    hydro_session session;
+
+    memset(&session, FILLER, sizeof session);
+    hydro_session_init_deterministic(&session, ctx);
+    CHECK(is_at_offset(&session, false, 0));
+    memset(&session, FILLER, sizeof session);
+    CHECK(hydro_session_init_key(&session, ctx, key) == 0 && is_at_offset(&session, true, 0));
+    memset(&session, FILLER, sizeof session);
+    CHECK(hydro_session_init_with_nonce(&session, ctx, key, NULL, 0) == 0);
+    CHECK(is_at_offset(&session, true, 0));
+
+    watch_output(&session, sizeof session);
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_init_deterministic(NULL, ctx));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_init_deterministic(&session, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init_key(NULL, ctx, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init_key(&session, NULL, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init_key(&session, ctx, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init_with_nonce(NULL, ctx, key, "nonce", 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init_with_nonce(&session, NULL, key, "nonce", 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init_with_nonce(&session, ctx, NULL, "nonce", 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init_with_nonce(&session, ctx, key, NULL, 5));
+    expect_zeros(&session, sizeof session);
+    CHECK_FAILS(hydro_session_init_key(&session, ctx, bad_key));
+    expect_zeros(&session, sizeof session);
+    CHECK_FAILS(hydro_session_init_with_nonce(&session, ctx, bad_key, "nonce", 5));
+}
+
+static void
+test_session_open(void)
+{
+    hydro_session a, b;
+    uint8_t       header[HYDRO_SESSION_HEADERBYTES + 1];
+    const size_t  len = HYDRO_SESSION_HEADERBYTES;
+    size_t        i;
+
+    memset(&a, FILLER, sizeof a);
+    CHECK(hydro_session_init(&a, header, ctx, ring[3]) == 0 && is_at_offset(&a, true, TAGBYTES));
+    memset(&b, FILLER, sizeof b);
+    CHECK(hydro_session_open(&b, header, len, ctx, ring[3]) == 0 && same_session(&a, &b));
+    memset(&b, FILLER, sizeof b);
+    CHECK(hydro_session_open_keyring(&b, header, len, ctx, ring[0], 4) == 0);
+    CHECK(same_session(&a, &b));
+
+    watch_output(&b, sizeof b);
+    expect_zeros(&b, sizeof b);
+    CHECK_FAILS(hydro_session_open_keyring(&b, header, len, ctx, ring[0], 3));
+    for (i = 0; i < len; i++) {
+        set_context("byte %zu of the header", i);
+        header[i] ^= (uint8_t) (1 << (i % 8));
+        expect_zeros(&b, sizeof b);
+        CHECK_FAILS(hydro_session_open(&b, header, len, ctx, ring[3]));
+        header[i] ^= (uint8_t) (1 << (i % 8));
+    }
+
+    set_context("another suite");
+    start_with_nonce(&a, header, 0x03, ctx, bad_key);
+    CHECK(hydro_session_encrypt_detached(&a, NULL, 0, &header[len - TAGBYTES], NULL, 0) == 0);
+    expect_zeros(&b, sizeof b);
+    CHECK_FAILS(hydro_session_open(&b, header, len, ctx, bad_key));
+    start_with_nonce(&a, header, 0x03, ctx, key);
+    CHECK(hydro_session_encrypt_detached(&a, NULL, 0, &header[len - TAGBYTES], NULL, 0) == 0);
+    CHECK_WORKS(hydro_session_open(&a, header, len, ctx, key));
+
+    set_context("arguments");
+    watch_output(header, sizeof header);
+    expect_zeros(&b, sizeof b);
+    expect_zeros(header, len);
+    CHECK_FAILS(hydro_session_init(&b, header, ctx, bad_key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init(NULL, header, ctx, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init(&b, NULL, ctx, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init(&b, header, NULL, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_init(&b, header, ctx, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_open_keyring(NULL, header, 1, ctx, key, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_open_keyring(&b, NULL, len, ctx, key, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_open_keyring(&b, header, 1, NULL, key, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_open_keyring(&b, header, 1, ctx, NULL, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_open_keyring(&b, header, 1, ctx, key, 0));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_open_keyring(&b, header, 1, ctx, key,
+                                                          SIZE_MAX / HYDRO_KEYBYTES + 1));
+    for (i = len - 1; i <= len + 1; i += 2) {
+        CHECK_REFUSED(hydro_session_open(&b, header, i, ctx, key));
+        CHECK_REFUSED(hydro_session_open_keyring(&b, header, i, ctx, key, 1));
+    }
 }
 
 static void
@@ -1196,6 +1315,8 @@ typedef struct test_case {
 
 static const test_case tests[] = {
     { "keys", test_keys },
+    { "session_init", test_session_init },
+    { "session_open", test_session_open },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
