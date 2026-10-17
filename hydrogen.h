@@ -185,6 +185,13 @@ int  hydro_session_init(hydro_session *session,
                         const uint8_t  key[HYDRO_KEYBYTES])
     HYDRO_WARN_UNUSED_RESULT;
 
+int  hydro_session_open(hydro_session *session,
+                        const uint8_t *header_in,
+                        size_t         header_in_len,
+                        const char     ctx[HYDRO_CONTEXTBYTES],
+                        const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
 int  hydro_session_open_keyring(hydro_session *session,
                                 const uint8_t *header_in,
                                 size_t         header_in_len,

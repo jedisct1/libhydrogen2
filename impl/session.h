@@ -303,6 +303,13 @@ hydro_session_open_keyring(hydro_session *session, const uint8_t *header_in, siz
     return -1;
 }
 
+int
+hydro_session_open(hydro_session *session, const uint8_t *header_in, size_t header_in_len,
+                   const char ctx[HYDRO_CONTEXTBYTES], const uint8_t key[HYDRO_KEYBYTES])
+{
+    return hydro_session_open_keyring(session, header_in, header_in_len, ctx, key, 1);
+}
+
 static int
 hydro_internal_encrypt_check(const hydro_session *session, const uint8_t *c, size_t c_maxlen,
                              const void *m, size_t mlen, const void *ad, size_t adlen)
