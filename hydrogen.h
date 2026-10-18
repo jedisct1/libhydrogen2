@@ -288,6 +288,24 @@ int hydro_session_decrypt_at(const hydro_session *session,
                              size_t               adlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_session_encrypt_detached_at(const hydro_session *session,
+                                      void                *buf,
+                                      size_t               buf_len,
+                                      uint8_t              tag[HYDRO_TAGBYTES],
+                                      uint64_t             msg_id,
+                                      const void          *ad,
+                                      size_t               adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_session_decrypt_detached_at(const hydro_session *session,
+                                      void                *buf,
+                                      size_t               buf_len,
+                                      const uint8_t        tag[HYDRO_TAGBYTES],
+                                      uint64_t             msg_id,
+                                      const void          *ad,
+                                      size_t               adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 

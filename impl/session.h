@@ -519,6 +519,47 @@ hydro_session_decrypt_at(const hydro_session *session, void *m, size_t m_maxlen,
     return ok == 1U ? 0 : -1;
 }
 
+int
+hydro_session_encrypt_detached_at(const hydro_session *session, void *buf, size_t buf_len,
+                                  uint8_t tag[HYDRO_TAGBYTES], uint64_t msg_id,
+                                  const void *ad, size_t adlen)
+{
+    uint64_t st[25];
+
+    if (hydro_internal_detached_check(session, buf, buf_len, tag, ad, adlen) != 0) {
+        return -1;
+    }
+    hydro_internal_at_setup(st, session, msg_id);
+    hydro_internal_bo_encrypt(st, hydro_internal_out(buf, buf_len), buf_len,
+                              hydro_internal_in(ad, adlen), adlen, tag);
+    hydro_internal_wipe_lanes(st, 25);
+
+    return 0;
+}
+
+int
+hydro_session_decrypt_detached_at(const hydro_session *session, void *buf, size_t buf_len,
+                                  const uint8_t tag[HYDRO_TAGBYTES], uint64_t msg_id,
+                                  const void *ad, size_t adlen)
+{
+    uint8_t *out;
+    uint64_t st[25];
+    uint32_t ok;
+
+    if (hydro_internal_detached_check(session, buf, buf_len, tag, ad, adlen) != 0) {
+        return -1;
+    }
+    out = hydro_internal_out(buf, buf_len);
+    hydro_internal_at_setup(st, session, msg_id);
+    ok = hydro_internal_bo_decrypt(st, out, buf_len, hydro_internal_in(ad, adlen), adlen, tag);
+    if (ok != 1U) {
+        hydro_internal_memset(out, 0, buf_len);
+    }
+    hydro_internal_wipe_lanes(st, 25);
+
+    return ok == 1U ? 0 : -1;
+}
+
 void
 hydro_session_absorb(hydro_session *session, const void *data, size_t data_len)
 {
