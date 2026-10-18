@@ -225,6 +225,18 @@ hydro_session_wipe(hydro_session *session)
 }
 
 void
+hydro_session_clone(hydro_session *dst, const hydro_session *src)
+{
+    if (dst == NULL || src == NULL) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    if (src->initialized != 1) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_STATE);
+    }
+    *dst = *src;
+}
+
+void
 hydro_session_init_deterministic(hydro_session *session, const char ctx[HYDRO_CONTEXTBYTES])
 {
     if (session == NULL || ctx == NULL) {
