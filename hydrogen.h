@@ -268,6 +268,29 @@ int hydro_session_decrypt_final(hydro_session *session,
 
 /* ------------------------------------------------------------------------ */
 
+int hydro_session_encrypt_at(const hydro_session *session,
+                             uint8_t             *c,
+                             size_t               c_maxlen,
+                             const void          *m,
+                             size_t               mlen,
+                             uint64_t             msg_id,
+                             const void          *ad,
+                             size_t               adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_session_decrypt_at(const hydro_session *session,
+                             void                *m,
+                             size_t               m_maxlen,
+                             const uint8_t       *c,
+                             size_t               clen,
+                             uint64_t             msg_id,
+                             const void          *ad,
+                             size_t               adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
+
+/* ------------------------------------------------------------------------ */
+
 void hydro_session_absorb(hydro_session *session,
                           const void    *data,
                           size_t         data_len);

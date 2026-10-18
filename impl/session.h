@@ -199,6 +199,16 @@ hydro_internal_session_setup(hydro_session *session, const uint8_t *key, size_t 
     hydro_internal_session_start(session, is_keyed);
 }
 
+static void
+hydro_internal_at_setup(uint64_t st[25], const hydro_session *session, uint64_t msg_id)
+{
+    uint8_t msg_id_le[8];
+
+    hydro_internal_store64_le(msg_id_le, msg_id);
+    hydro_internal_copy_lanes(&st[16], &session->st[16], HYDRO_INTERNAL_INNERLANES);
+    hydro_internal_absorb_chunk(st, msg_id_le, sizeof msg_id_le, HYDRO_INTERNAL_TRAILER_AT);
+}
+
 static inline bool
 hydro_internal_session_keyed(const hydro_session *session)
 {
@@ -471,6 +481,39 @@ hydro_session_decrypt_final(hydro_session *session, void *m, size_t m_maxlen, co
     if (ok == 1U) {
         hydro_session_wipe(session);
     }
+    hydro_internal_wipe_lanes(st, 25);
+
+    return ok == 1U ? 0 : -1;
+}
+
+int
+hydro_session_encrypt_at(const hydro_session *session, uint8_t *c, size_t c_maxlen, const void *m,
+                         size_t mlen, uint64_t msg_id, const void *ad, size_t adlen)
+{
+    uint64_t st[25];
+
+    if (hydro_internal_encrypt_check(session, c, c_maxlen, m, mlen, ad, adlen) != 0) {
+        return -1;
+    }
+    hydro_internal_at_setup(st, session, msg_id);
+    hydro_internal_seal(st, c, m, mlen, ad, adlen);
+    hydro_internal_wipe_lanes(st, 25);
+
+    return 0;
+}
+
+int
+hydro_session_decrypt_at(const hydro_session *session, void *m, size_t m_maxlen, const uint8_t *c,
+                         size_t clen, uint64_t msg_id, const void *ad, size_t adlen)
+{
+    uint64_t st[25];
+    uint32_t ok;
+
+    if (hydro_internal_decrypt_check(session, m, m_maxlen, c, clen, ad, adlen) != 0) {
+        return -1;
+    }
+    hydro_internal_at_setup(st, session, msg_id);
+    ok = hydro_internal_open(st, m, c, clen, ad, adlen, 1U);
     hydro_internal_wipe_lanes(st, 25);
 
     return ok == 1U ? 0 : -1;
