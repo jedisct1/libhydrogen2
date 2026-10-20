@@ -227,6 +227,15 @@ hydro_session_wipe(hydro_session *session)
 }
 
 void
+hydro_session_pair_wipe(hydro_session_pair *pair)
+{
+    if (pair == NULL) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    HYDRO_INTERNAL_WIPE_OBJECT(pair);
+}
+
+void
 hydro_session_clone(hydro_session *dst, const hydro_session *src)
 {
     if (dst == NULL || src == NULL) {

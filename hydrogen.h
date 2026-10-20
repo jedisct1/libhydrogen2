@@ -342,6 +342,8 @@ void hydro_session_clone(hydro_session *dst, const hydro_session *src);
 
 void hydro_session_wipe(hydro_session *session);
 
+void hydro_session_pair_wipe(hydro_session_pair *pair);
+
 
 /* ------------------------------------------------------------------------ */
 
