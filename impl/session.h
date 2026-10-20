@@ -2,6 +2,8 @@
 #define HYDRO_INTERNAL_MODE_KEY_ONLY       0x02
 #define HYDRO_INTERNAL_MODE_AUTO_NONCE     0x03
 #define HYDRO_INTERNAL_MODE_EXPLICIT_NONCE 0x04
+#define HYDRO_INTERNAL_MODE_SPLIT_I2R      0x05
+#define HYDRO_INTERNAL_MODE_SPLIT_R2I      0x06
 #define HYDRO_INTERNAL_MODE_HASH_UNKEYED   0x0a
 #define HYDRO_INTERNAL_MODE_HASH_KEYED     0x0b
 #define HYDRO_INTERNAL_MODE_KDF            0x0c
@@ -661,4 +663,63 @@ hydro_session_ratchet(hydro_session *session)
     was_keyed = session->is_keyed == 1;
     hydro_internal_session_setup(session, k_next, sizeof k_next, nothing, 0, was_keyed);
     hydro_internal_wipe(k_next, sizeof k_next);
+}
+
+static void
+hydro_internal_direction_setup(hydro_session *session, const uint8_t key[32], hydro_role sender)
+{
+    const uint8_t block[2] = { HYDRO_SUITE_ID, sender == HYDRO_ROLE_INITIATOR
+                                                   ? HYDRO_INTERNAL_MODE_SPLIT_I2R
+                                                   : HYDRO_INTERNAL_MODE_SPLIT_R2I };
+
+    hydro_internal_session_setup(session, key, 32, block, sizeof block, true);
+}
+
+/* Also wipes `session`. */
+static void
+hydro_internal_split_session(hydro_session *session, hydro_session *rx, uint8_t tx_key[32],
+                             uint8_t binding[HYDRO_SESSION_BINDINGBYTES], hydro_role role)
+{
+    uint8_t        material[HYDRO_SESSION_BINDINGBYTES + 2 * 32];
+    const uint8_t *i2r = &material[HYDRO_SESSION_BINDINGBYTES];
+    const uint8_t *r2i = &material[HYDRO_SESSION_BINDINGBYTES + 32];
+
+    hydro_internal_absorb_chunk(session->st, hydro_internal_in(NULL, 0), 0,
+                                HYDRO_INTERNAL_TRAILER_SPLIT);
+    hydro_internal_extract(material, sizeof material, session->st, 0);
+    hydro_session_wipe(session);
+    hydro_internal_memcpy(binding, material, HYDRO_SESSION_BINDINGBYTES);
+    if (role == HYDRO_ROLE_INITIATOR) {
+        hydro_internal_memcpy(tx_key, i2r, 32);
+        hydro_internal_direction_setup(rx, r2i, HYDRO_ROLE_RESPONDER);
+    } else {
+        hydro_internal_memcpy(tx_key, r2i, 32);
+        hydro_internal_direction_setup(rx, i2r, HYDRO_ROLE_INITIATOR);
+    }
+    hydro_internal_wipe(material, sizeof material);
+}
+
+static void
+hydro_internal_split(hydro_session *session, hydro_session_pair *pair, hydro_role role)
+{
+    uint8_t tx_key[32];
+
+    hydro_internal_split_session(session, &pair->rx, tx_key, pair->binding, role);
+    hydro_internal_direction_setup(&pair->tx, tx_key, role);
+    hydro_internal_wipe(tx_key, sizeof tx_key);
+}
+
+int
+hydro_session_split(hydro_session *session, hydro_session_pair *pair, hydro_role role)
+{
+    if (session == NULL || pair == NULL ||
+        (role != HYDRO_ROLE_INITIATOR && role != HYDRO_ROLE_RESPONDER)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (!hydro_internal_session_keyed(session)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    hydro_internal_split(session, pair, role);
+
+    return 0;
 }

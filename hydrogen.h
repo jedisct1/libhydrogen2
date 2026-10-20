@@ -160,6 +160,7 @@ void     hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id
 #define HYDRO_SESSION_NONCEBYTES    24
 #define HYDRO_SESSION_HEADERBYTES   (HYDRO_HEADERBYTES + HYDRO_SESSION_NONCEBYTES + \
                                      HYDRO_TAGBYTES)
+#define HYDRO_SESSION_BINDINGBYTES  32
 
 typedef struct hydro_session {
     uint64_t st[25];
@@ -170,6 +171,12 @@ typedef struct hydro_session {
     uint8_t  initialized;
     uint8_t  reserved[5];
 } hydro_session;
+
+typedef struct hydro_session_pair {
+    hydro_session tx;
+    hydro_session rx;
+    uint8_t       binding[HYDRO_SESSION_BINDINGBYTES];
+} hydro_session_pair;
 
 void hydro_session_init_deterministic(hydro_session *session,
                                       const char     ctx[HYDRO_CONTEXTBYTES]);
@@ -321,6 +328,15 @@ int  hydro_session_squeeze(hydro_session *session,
 /* ------------------------------------------------------------------------ */
 
 void hydro_session_ratchet(hydro_session *session);
+
+typedef enum hydro_role {
+    HYDRO_ROLE_INITIATOR = 0,
+    HYDRO_ROLE_RESPONDER = 1
+} hydro_role;
+
+int  hydro_session_split(hydro_session      *session,
+                         hydro_session_pair *pair,
+                         hydro_role          role) HYDRO_WARN_UNUSED_RESULT;
 
 void hydro_session_clone(hydro_session *dst, const hydro_session *src);
 

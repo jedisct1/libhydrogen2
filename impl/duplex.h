@@ -14,6 +14,7 @@
 #define HYDRO_INTERNAL_TRAILER_FINAL     0x0f
 #define HYDRO_INTERNAL_TRAILER_TAG       0x1d
 #define HYDRO_INTERNAL_TRAILER_MESSAGE   0x1e
+#define HYDRO_INTERNAL_TRAILER_SPLIT     0x1f
 
 static inline uint64_t
 hydro_internal_trailer_lane(uint8_t trailer, bool full)
