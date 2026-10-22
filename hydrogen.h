@@ -362,6 +362,12 @@ int hydro_replay_init(hydro_replay_window *win,
                       size_t               word_count)
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_replay_init_floor(hydro_replay_window *win,
+                            uint64_t            *bitmap,
+                            size_t               word_count,
+                            uint64_t             floor_msg_id)
+    HYDRO_WARN_UNUSED_RESULT;
+
 int hydro_replay_accept(hydro_replay_window *win,
                         uint64_t             msg_id) HYDRO_WARN_UNUSED_RESULT;
 

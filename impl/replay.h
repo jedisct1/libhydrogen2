@@ -93,6 +93,13 @@ hydro_replay_init(hydro_replay_window *win, uint64_t *bitmap, size_t word_count)
 }
 
 int
+hydro_replay_init_floor(hydro_replay_window *win, uint64_t *bitmap, size_t word_count,
+                        uint64_t floor_msg_id)
+{
+    return hydro_internal_replay_setup(win, bitmap, word_count, true, floor_msg_id);
+}
+
+int
 hydro_replay_accept(hydro_replay_window *win, uint64_t msg_id)
 {
     if (win == NULL) {
