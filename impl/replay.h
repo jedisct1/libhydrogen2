@@ -115,3 +115,29 @@ hydro_replay_accept(hydro_replay_window *win, uint64_t msg_id)
 
     return 0;
 }
+
+int
+hydro_session_decrypt_at_window(const hydro_session *session, hydro_replay_window *win, void *m,
+                                size_t m_maxlen, const uint8_t *c, size_t clen, uint64_t msg_id,
+                                const void *ad, size_t adlen)
+{
+    if (win == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (hydro_internal_decrypt_check(session, m, m_maxlen, c, clen, ad, adlen) != 0) {
+        return -1;
+    }
+    if (!hydro_internal_replay_configured(win)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    if (!hydro_internal_replay_fresh(win, msg_id)) {
+        hydro_memzero(m, clen - HYDRO_TAGBYTES);
+        return -1;
+    }
+    if (hydro_session_decrypt_at(session, m, m_maxlen, c, clen, msg_id, ad, adlen) != 0) {
+        return -1;
+    }
+    hydro_internal_replay_mark(win, msg_id);
+
+    return 0;
+}

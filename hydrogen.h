@@ -371,6 +371,17 @@ int hydro_replay_init_floor(hydro_replay_window *win,
 int hydro_replay_accept(hydro_replay_window *win,
                         uint64_t             msg_id) HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_session_decrypt_at_window(const hydro_session *session,
+                                    hydro_replay_window *win,
+                                    void                *m,
+                                    size_t               m_maxlen,
+                                    const uint8_t       *c,
+                                    size_t               clen,
+                                    uint64_t             msg_id,
+                                    const void          *ad,
+                                    size_t               adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 
