@@ -440,6 +440,25 @@ int hydro_kdf_derive_bytes(uint8_t       *out,
 
 /* ------------------------------------------------------------------------ */
 
+typedef struct hydro_session_pending {
+    hydro_session rx;
+    uint8_t       tx_key[32];
+    uint8_t       binding[HYDRO_SESSION_BINDINGBYTES];
+    uint8_t       peer_found;
+    uint8_t       role;
+    uint8_t       reserved[6];
+    size_t        peer_index;
+} hydro_session_pending;
+
+int  hydro_session_split_pending(hydro_session         *session,
+                                 hydro_session_pending *pending,
+                                 hydro_role             role) HYDRO_WARN_UNUSED_RESULT;
+
+void hydro_session_pending_wipe(hydro_session_pending *pending);
+
+
+/* ------------------------------------------------------------------------ */
+
 int      hydro_init(void) HYDRO_WARN_UNUSED_RESULT;
 
 uint32_t hydro_random_u32(void);
