@@ -454,6 +454,17 @@ int  hydro_session_split_pending(hydro_session         *session,
                                  hydro_session_pending *pending,
                                  hydro_role             role) HYDRO_WARN_UNUSED_RESULT;
 
+int  hydro_session_admit(hydro_session_pending *pending,
+                         hydro_session_pair    *pair,
+                         size_t                *peer_index_out,
+                         void                  *m,
+                         size_t                 m_maxlen,
+                         const uint8_t         *c,
+                         size_t                 clen,
+                         const void            *ad,
+                         size_t                 adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
 void hydro_session_pending_wipe(hydro_session_pending *pending);
 
 

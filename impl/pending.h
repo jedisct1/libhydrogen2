@@ -38,3 +38,41 @@ hydro_session_pending_wipe(hydro_session_pending *pending)
     }
     HYDRO_INTERNAL_WIPE_OBJECT(pending);
 }
+
+static void
+hydro_internal_pending_promote(hydro_session_pending *pending, hydro_session_pair *pair)
+{
+    pair->rx = pending->rx;
+    hydro_internal_direction_setup(&pair->tx, pending->tx_key, (hydro_role) pending->role);
+    hydro_internal_memcpy(pair->binding, pending->binding, HYDRO_SESSION_BINDINGBYTES);
+    HYDRO_INTERNAL_WIPE_OBJECT(pending);
+}
+
+/* Messages are always decrypted, so that the time it takes doesn't say if the client is known. */
+int
+hydro_session_admit(hydro_session_pending *pending, hydro_session_pair *pair,
+                    size_t *peer_index_out, void *m, size_t m_maxlen, const uint8_t *c, size_t clen,
+                    const void *ad, size_t adlen)
+{
+    uint64_t st[25];
+    uint32_t ok;
+
+    if (pending == NULL || pair == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (hydro_internal_decrypt_check(&pending->rx, m, m_maxlen, c, clen, ad, adlen) != 0) {
+        return -1;
+    }
+    hydro_internal_copy_lanes(st, pending->rx.st, 25);
+    ok = hydro_internal_open(st, m, c, clen, ad, adlen, pending->peer_found);
+    if (peer_index_out != NULL) {
+        *peer_index_out = ok == 1U ? pending->peer_index : SIZE_MAX;
+    }
+    if (ok == 1U) {
+        hydro_internal_session_commit(&pending->rx, st);
+        hydro_internal_pending_promote(pending, pair);
+    }
+    hydro_internal_wipe_lanes(st, 25);
+
+    return ok == 1U ? 0 : -1;
+}
