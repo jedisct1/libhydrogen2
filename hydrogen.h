@@ -465,6 +465,19 @@ int  hydro_session_admit(hydro_session_pending *pending,
                          size_t                 adlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+int  hydro_session_admit_at(hydro_session_pending *pending,
+                            hydro_session_pair    *pair,
+                            size_t                *peer_index_out,
+                            hydro_replay_window   *win,
+                            void                  *m,
+                            size_t                 m_maxlen,
+                            const uint8_t         *c,
+                            size_t                 clen,
+                            uint64_t               msg_id,
+                            const void            *ad,
+                            size_t                 adlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
 void hydro_session_pending_wipe(hydro_session_pending *pending);
 
 

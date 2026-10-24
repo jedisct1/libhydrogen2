@@ -76,3 +76,39 @@ hydro_session_admit(hydro_session_pending *pending, hydro_session_pair *pair,
 
     return ok == 1U ? 0 : -1;
 }
+
+int
+hydro_session_admit_at(hydro_session_pending *pending, hydro_session_pair *pair,
+                       size_t *peer_index_out, hydro_replay_window *win, void *m, size_t m_maxlen,
+                       const uint8_t *c, size_t clen, uint64_t msg_id, const void *ad, size_t adlen)
+{
+    uint64_t st[25];
+    uint32_t ok = 0;
+
+    if (pending == NULL || pair == NULL || win == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (hydro_internal_decrypt_check(&pending->rx, m, m_maxlen, c, clen, ad, adlen) != 0) {
+        return -1;
+    }
+    if (!hydro_internal_replay_configured(win) || win->has_max != 0) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    if (hydro_internal_replay_fresh(win, msg_id)) {
+        hydro_internal_at_setup(st, &pending->rx, msg_id);
+        ok = hydro_internal_open(st, m, c, clen, ad, adlen, pending->peer_found);
+        hydro_internal_wipe_lanes(st, 25);
+    } else {
+        hydro_memzero(m, clen - HYDRO_TAGBYTES);
+    }
+    if (peer_index_out != NULL) {
+        *peer_index_out = ok == 1U ? pending->peer_index : SIZE_MAX;
+    }
+    if (ok != 1U) {
+        return -1;
+    }
+    hydro_internal_replay_mark(win, msg_id);
+    hydro_internal_pending_promote(pending, pair);
+
+    return 0;
+}
