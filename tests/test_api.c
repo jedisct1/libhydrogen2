@@ -942,6 +942,45 @@ test_message_misuse(void)
 }
 
 static void
+test_session_states(void)
+{
+    hydro_session         session = { 0 };
+    hydro_session         clone;
+    hydro_session_pair    pair;
+    hydro_session_pending pending;
+    uint8_t               out[40];
+
+    watch(&session, sizeof session);
+    watch_output(&clone, sizeof clone);
+    watch_output(out, sizeof out);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_squeeze(NULL, out, sizeof out));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_squeeze(&session, NULL, 1));
+    CHECK_MISUSE(BAD_STATE, hydro_session_squeeze(&session, out, sizeof out));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_absorb(NULL, "data", 4));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_absorb(&session, NULL, 4));
+    CHECK_ABORTS(BAD_STATE, hydro_session_absorb(&session, "data", 4));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_ratchet(NULL));
+    CHECK_ABORTS(BAD_STATE, hydro_session_ratchet(&session));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_clone(NULL, &session));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_clone(&clone, NULL));
+    CHECK_ABORTS(BAD_STATE, hydro_session_clone(&clone, &session));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_wipe(NULL));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_pair_wipe(NULL));
+    CHECK_ABORTS(BAD_ARGUMENT, hydro_session_pending_wipe(NULL));
+    unwatch();
+
+    memset(&session, FILLER, sizeof session);
+    memset(&pair, FILLER, sizeof pair);
+    memset(&pending, FILLER, sizeof pending);
+    hydro_session_wipe(&session);
+    hydro_session_pair_wipe(&pair);
+    hydro_session_pending_wipe(&pending);
+    CHECK(is_filled(&session, 0, sizeof session));
+    CHECK(is_filled(&pair, 0, sizeof pair));
+    CHECK(is_filled(&pending, 0, sizeof pending));
+}
+
+static void
 test_hash_updates(void)
 {
     uint8_t         *in = new_buffer(lengths[COUNT(lengths) - 1]);
@@ -1689,6 +1728,7 @@ static const test_case tests[] = {
     { "session_open", test_session_open },
     { "messages", test_messages },
     { "message_misuse", test_message_misuse },
+    { "session_states", test_session_states },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
