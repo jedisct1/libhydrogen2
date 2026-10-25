@@ -814,6 +814,134 @@ test_messages(void)
 }
 
 static void
+check_unusable_session(bool is_initialized)
+{
+    hydro_session         session;
+    hydro_session_pair    pair;
+    hydro_session_pending pending;
+    receiver              r;
+    uint8_t               c[TAGBYTES + 4], m[TAGBYTES + 4];
+    method                how;
+
+    receiver_init(&r, &session, HYDRO_ROLE_RESPONDER);
+    session.initialized = is_initialized;
+    session.is_keyed    = !is_initialized;
+    r.session           = session;
+    r.pending.rx        = session;
+    r.window.has_floor  = 1; /* A state is checked before a replay */
+    r.window.floor_id   = 1;
+    watch(&session, sizeof session);
+    watch(&r, sizeof r);
+    watch_output(&pair, sizeof pair);
+    watch_output(&pending, sizeof pending);
+    watch_output(c, sizeof c);
+    watch_output(m, sizeof m);
+
+    set_context("initialized=%d", is_initialized);
+    CHECK_MISUSE(BAD_STATE, hydro_session_encrypt(&session, c, sizeof c, m, 4, NULL, 0));
+    CHECK_MISUSE(BAD_STATE, hydro_session_encrypt_detached(&session, m, 4, c, NULL, 0));
+    CHECK_MISUSE(BAD_STATE, hydro_session_encrypt_final(&session, c, sizeof c, m, 4, NULL, 0));
+    CHECK_MISUSE(BAD_STATE, hydro_session_encrypt_at(&session, c, sizeof c, m, 4, 1, NULL, 0));
+    CHECK_MISUSE(BAD_STATE, hydro_session_encrypt_detached_at(&session, m, 4, c, 1, NULL, 0));
+    CHECK_MISUSE(BAD_STATE, hydro_session_split(&session, &pair, HYDRO_ROLE_INITIATOR));
+    CHECK_MISUSE(BAD_STATE, hydro_session_split_pending(&session, &pending, HYDRO_ROLE_INITIATOR));
+    for (how = DECRYPT; how < METHODS; how++) {
+        set_context("initialized=%d method=%d", is_initialized, how);
+        CHECK_MISUSE(BAD_STATE, receive(&r, how, m, sizeof m, c, sizeof c, 1, NULL, 0));
+    }
+    unwatch();
+}
+
+/*
+ * Pointers, roles and counts are checked first, then lengths, then states.
+ * To test that order, what comes after is wrong as well: no session is initialized here.
+ */
+static void
+test_message_misuse(void)
+{
+    receiver      r;
+    hydro_session s;
+    const size_t  clen  = TAGBYTES + 4;
+    const uint8_t ad[4] = { 0 };
+    uint8_t       c[TAGBYTES + 4], m[TAGBYTES + 4];
+    kind          order;
+    method        how;
+    size_t        i;
+
+    receiver_init(&r, &s, HYDRO_ROLE_RESPONDER);
+    s.initialized            = 0;
+    r.session.initialized    = 0;
+    r.pending.rx.initialized = 0;
+    watch(&s, sizeof s);
+    watch(&r, sizeof r);
+    watch_output(c, sizeof c);
+    watch_output(m, sizeof m);
+
+    for (order = ORDERED; order < KINDS; order++) {
+        set_context("kind=%d", order);
+        CHECK_MISUSE(BAD_ARGUMENT, seal(NULL, DISJOINT, order, c, SIZE_MAX, m, SIZE_MAX, 1, ad, 4));
+        CHECK_MISUSE(BAD_ARGUMENT,
+                     seal(&s, DISJOINT, order, NULL, SIZE_MAX, m, SIZE_MAX, 1, ad, 4));
+        CHECK_MISUSE(BAD_ARGUMENT,
+                     seal(&s, DISJOINT, order, c, SIZE_MAX, NULL, SIZE_MAX, 1, ad, 4));
+        CHECK_MISUSE(BAD_ARGUMENT, seal(&s, DISJOINT, order, c, SIZE_MAX, m, SIZE_MAX, 1, NULL, 4));
+        CHECK_MISUSE(BAD_LENGTH,
+                     seal(&s, DISJOINT, order, c, SIZE_MAX, m, SIZE_MAX - TAGBYTES + 1, 1, ad, 4));
+    }
+    set_context("detached");
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_encrypt_detached(NULL, m, 4, c, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_encrypt_detached(&s, m, 4, NULL, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_encrypt_detached_at(NULL, m, 4, c, 1, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_encrypt_detached_at(&s, m, 4, NULL, 1, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_decrypt_detached(NULL, m, 4, c, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_decrypt_detached(&s, m, 4, NULL, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_decrypt_detached_at(NULL, m, 4, c, 1, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_decrypt_detached_at(&s, m, 4, NULL, 1, ad, 4));
+
+    set_context("states");
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_decrypt(NULL, m, sizeof m, c, clen, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_decrypt_final(NULL, m, sizeof m, c, clen, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_decrypt_at(NULL, m, sizeof m, c, clen, 1, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_session_decrypt_at_window(NULL, &r.window, m, sizeof m, c, clen, 1, ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_decrypt_at_window(&s, NULL, m, sizeof m, c, clen, 1,
+                                                               ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_admit(NULL, &r.pair, NULL, m, sizeof m, c, clen, ad,
+                                                   4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_admit(&r.pending, NULL, NULL, m, sizeof m, c, clen, ad,
+                                                   4));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_session_admit_at(NULL, &r.pair, NULL, &r.window, m, sizeof m, c, clen, 1, ad,
+                                        4));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_session_admit_at(&r.pending, NULL, NULL, &r.window, m, sizeof m, c, clen, 1,
+                                        ad, 4));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_session_admit_at(&r.pending, &r.pair, NULL, NULL, m, sizeof m, c, clen, 1,
+                                        ad, 4));
+
+    for (how = DECRYPT; how < METHODS; how++) {
+        set_context("method=%d", how);
+        if (is_detached(how)) {
+            CHECK_MISUSE(BAD_ARGUMENT, receive(&r, how, NULL, 0, c, TAGBYTES + 1, 1, ad, 4));
+            CHECK_MISUSE(BAD_ARGUMENT, receive(&r, how, m, sizeof m, c, clen, 1, NULL, 4));
+            continue;
+        }
+        CHECK_REFUSED(receive(&r, how, NULL, 0, c, TAGBYTES + 1, 1, ad, 4));
+        CHECK_MISUSE(BAD_ARGUMENT, receive(&r, how, NULL, 1, c, TAGBYTES, 1, ad, 4));
+        CHECK_MISUSE(BAD_ARGUMENT, receive(&r, how, m, sizeof m, c, 5, 1, NULL, 4));
+        CHECK_MISUSE(BAD_ARGUMENT, receive(&r, how, m, sizeof m, NULL, clen, 1, ad, 4));
+        for (i = 0; i < TAGBYTES; i++) {
+            CHECK_REFUSED(receive(&r, how, c, SIZE_MAX, c, i, 1, ad, 4));
+            CHECK_MISUSE(BAD_ARGUMENT, receive(&r, how, NULL, SIZE_MAX, c, i, 1, ad, 4));
+        }
+    }
+    unwatch();
+    check_unusable_session(false);
+    check_unusable_session(true);
+}
+
+static void
 test_hash_updates(void)
 {
     uint8_t         *in = new_buffer(lengths[COUNT(lengths) - 1]);
@@ -1560,6 +1688,7 @@ static const test_case tests[] = {
     { "session_init", test_session_init },
     { "session_open", test_session_open },
     { "messages", test_messages },
+    { "message_misuse", test_message_misuse },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
