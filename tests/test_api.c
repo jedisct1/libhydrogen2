@@ -981,6 +981,75 @@ test_session_states(void)
 }
 
 static void
+check_squeeze(const hydro_session *start)
+{
+    const size_t  total    = 5000;
+    uint8_t      *expected = new_buffer(total);
+    uint8_t      *out      = new_buffer(total);
+    hydro_session session  = *start;
+    size_t        max_step, pos, n;
+    uint64_t      offset;
+
+    CHECK(hydro_session_squeeze(&session, expected, total) == 0 && guards_ok(expected, total));
+    for (max_step = 1; max_step <= 2500; max_step += 7) {
+        session = *start;
+        memset(out, FILLER, total);
+        for (pos = 0; pos < total; pos += n) {
+            n = prng_below(max_step + 1);
+            n = n < total - pos ? n : total - pos;
+            CHECK(hydro_session_squeeze(&session, &out[pos], n) == 0);
+
+            offset = start->squeeze_offset + pos + n;
+            set_context("offset=%d max_step=%zu", (int) offset, max_step);
+            CHECK(session.squeeze_offset == offset);
+            CHECK(session.has_squeezer == (offset > 128 && offset % 128 != 0 ? 1 : 0));
+            CHECK(session.has_squeezer || is_filled(session.squeezer, 0, sizeof session.squeezer));
+            CHECK(memcmp(session.st, start->st, sizeof session.st) == 0);
+        }
+        CHECK(memcmp(out, expected, total) == 0 && guards_ok(out, total));
+    }
+    free_buffer(expected);
+    free_buffer(out);
+}
+
+static void
+test_squeeze(void)
+{
+    hydro_session session, clone;
+    uint8_t       out[200];
+
+    start_session(&session);
+    check_squeeze(&session);
+    CHECK(hydro_session_squeeze(&session, out, sizeof out) == 0);
+    hydro_session_absorb(&session, NULL, 0);
+    CHECK(is_at_offset(&session, true, TAGBYTES));
+    check_squeeze(&session);
+
+    CHECK(hydro_session_squeeze(&session, NULL, 0) == 0);
+    CHECK(hydro_session_squeeze(&session, out, sizeof out) == 0);
+    memset(&clone, FILLER, sizeof clone);
+    hydro_session_clone(&clone, &session);
+    CHECK(same_session(&clone, &session));
+    hydro_session_clone(&clone, &clone);
+    CHECK(same_session(&clone, &session));
+    hydro_session_ratchet(&session);
+    CHECK(is_at_offset(&session, true, 0));
+    hydro_session_init_deterministic(&session, ctx);
+    hydro_session_ratchet(&session);
+    CHECK(is_at_offset(&session, false, 0));
+
+    set_context("the last bytes that can be squeezed");
+    session.squeeze_offset = UINT64_MAX - 100;
+    watch(&session, sizeof session);
+    watch(out, sizeof out);
+    CHECK_MISUSE(BAD_LENGTH, hydro_session_squeeze(&session, out, 101));
+    unwatch();
+    CHECK(hydro_session_squeeze(&session, out, 100) == 0);
+    CHECK(session.squeeze_offset == UINT64_MAX);
+    CHECK_MISUSE(BAD_LENGTH, hydro_session_squeeze(&session, out, 1));
+}
+
+static void
 test_hash_updates(void)
 {
     uint8_t         *in = new_buffer(lengths[COUNT(lengths) - 1]);
@@ -1729,6 +1798,7 @@ static const test_case tests[] = {
     { "messages", test_messages },
     { "message_misuse", test_message_misuse },
     { "session_states", test_session_states },
+    { "squeeze", test_squeeze },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
