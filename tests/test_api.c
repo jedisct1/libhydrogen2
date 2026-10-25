@@ -1050,6 +1050,55 @@ test_squeeze(void)
 }
 
 static void
+test_split(void)
+{
+    static const hydro_role roles[] = { HYDRO_ROLE_INITIATOR, HYDRO_ROLE_RESPONDER };
+    hydro_session           session;
+    hydro_session_pair      pairs[2], aliased;
+    hydro_session_pending   pending;
+    size_t                  i;
+
+    for (i = 0; i < COUNT(roles); i++) {
+        set_context("role=%zu", i);
+        memset(&pairs[i], FILLER, sizeof pairs[i]);
+        start_session(&session);
+        CHECK(hydro_session_split(&session, &pairs[i], roles[i]) == 0);
+        CHECK(is_filled(&session, 0, sizeof session));
+        CHECK(is_at_offset(&pairs[i].tx, true, 0) && is_at_offset(&pairs[i].rx, true, 0));
+
+        memset(&pending, FILLER, sizeof pending);
+        start_session(&session);
+        CHECK(hydro_session_split_pending(&session, &pending, roles[i]) == 0);
+        CHECK(is_filled(&session, 0, sizeof session));
+        CHECK(pending.peer_found == 1 && pending.peer_index == SIZE_MAX);
+        CHECK(is_filled(pending.reserved, 0, sizeof pending.reserved));
+        CHECK(same_session(&pending.rx, &pairs[i].rx));
+        CHECK(memcmp(pending.binding, pairs[i].binding, sizeof pending.binding) == 0);
+    }
+    CHECK(same_session(&pairs[0].tx, &pairs[1].rx) && same_session(&pairs[0].rx, &pairs[1].tx));
+    CHECK(memcmp(pairs[0].binding, pairs[1].binding, sizeof pairs[0].binding) == 0);
+
+    set_context("session inside its pair");
+    start_session(&aliased.tx);
+    CHECK(hydro_session_split(&aliased.tx, &aliased, HYDRO_ROLE_INITIATOR) == 0);
+    CHECK(memcmp(&aliased, &pairs[0], sizeof aliased) == 0);
+    start_session(&aliased.rx);
+    CHECK(hydro_session_split(&aliased.rx, &aliased, HYDRO_ROLE_INITIATOR) == 0);
+    CHECK(memcmp(&aliased, &pairs[0], sizeof aliased) == 0);
+
+    set_context("arguments");
+    watch(&session, sizeof session);
+    watch(&aliased, sizeof aliased);
+    watch(&pending, sizeof pending);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_split(NULL, &aliased, HYDRO_ROLE_INITIATOR));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_split(&session, NULL, HYDRO_ROLE_INITIATOR));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_split(&session, &aliased, (hydro_role) 2));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_split_pending(NULL, &pending, HYDRO_ROLE_INITIATOR));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_split_pending(&session, NULL, HYDRO_ROLE_INITIATOR));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_session_split_pending(&session, &pending, (hydro_role) 2));
+}
+
+static void
 test_hash_updates(void)
 {
     uint8_t         *in = new_buffer(lengths[COUNT(lengths) - 1]);
@@ -1799,6 +1848,7 @@ static const test_case tests[] = {
     { "message_misuse", test_message_misuse },
     { "session_states", test_session_states },
     { "squeeze", test_squeeze },
+    { "split", test_split },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
