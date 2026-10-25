@@ -104,6 +104,12 @@ guards_ok(const uint8_t *buf, size_t len)
 }
 
 static void
+watch_buffer(uint8_t *buf, size_t len)
+{
+    watch(buf - GUARDBYTES, len + 2 * GUARDBYTES);
+}
+
+static void
 watch_output(void *mem, size_t len)
 {
     memset(mem, FILLER, len);
@@ -394,6 +400,21 @@ make_key(uint8_t out[HYDRO_KEYBYTES], uint8_t n, uint32_t key_id)
     hydro_header_set_key_id(out, key_id);
 }
 
+static void
+start_session(hydro_session *session)
+{
+    CHECK(hydro_session_init_key(session, ctx, key) == 0);
+}
+
+static void
+split_session(hydro_session_pair *pair, hydro_role role)
+{
+    hydro_session session;
+
+    start_session(&session);
+    CHECK(hydro_session_split(&session, pair, role) == 0);
+}
+
 static bool
 same_session(const hydro_session *a, const hydro_session *b)
 {
@@ -568,6 +589,227 @@ test_session_open(void)
     for (i = len - 1; i <= len + 1; i += 2) {
         CHECK_REFUSED(hydro_session_open(&b, header, i, ctx, key));
         CHECK_REFUSED(hydro_session_open_keyring(&b, header, i, ctx, key, 1));
+    }
+}
+
+typedef enum placement { DISJOINT, IN_PLACE, DETACHED } placement;
+
+typedef enum kind { ORDERED, FINAL, INDEXED, KINDS } kind;
+
+static int
+seal(hydro_session *session, placement where, kind order, uint8_t *c, size_t c_maxlen,
+     const uint8_t *m, size_t mlen, uint64_t msg_id, const uint8_t *ad, size_t adlen)
+{
+    uint8_t *const buf = mlen > 0 ? c : NULL;
+
+    if (where != DISJOINT) {
+        memcpy(c, m, mlen);
+        m = c;
+    }
+    if (order == FINAL) {
+        return hydro_session_encrypt_final(session, c, c_maxlen, m, mlen, ad, adlen);
+    }
+    if (where == DETACHED) {
+        return order == INDEXED
+                   ? hydro_session_encrypt_detached_at(session, buf, mlen, &c[mlen], msg_id, ad,
+                                                       adlen)
+                   : hydro_session_encrypt_detached(session, buf, mlen, &c[mlen], ad, adlen);
+    }
+    return order == INDEXED
+               ? hydro_session_encrypt_at(session, c, c_maxlen, m, mlen, msg_id, ad, adlen)
+               : hydro_session_encrypt(session, c, c_maxlen, m, mlen, ad, adlen);
+}
+
+/* Every way to receive one, in the same order as the kinds of messages. */
+typedef enum method {
+    DECRYPT,
+    DECRYPT_DETACHED,
+    ADMIT,
+    DECRYPT_FINAL,
+    DECRYPT_AT,
+    DECRYPT_DETACHED_AT,
+    DECRYPT_AT_WINDOW,
+    ADMIT_AT,
+    METHODS
+} method;
+
+static bool
+is_detached(method how)
+{
+    return how == DECRYPT_DETACHED || how == DECRYPT_DETACHED_AT;
+}
+
+typedef struct receiver {
+    hydro_session         session;
+    hydro_session_pending pending;
+    hydro_session_pair    pair;
+    size_t                peer_index;
+    hydro_replay_window   window;
+    uint64_t              bitmap[3];
+} receiver;
+
+static void
+receiver_init(receiver *r, hydro_session *sender, hydro_role role)
+{
+    hydro_session      session;
+    hydro_session_pair pair;
+
+    memset(r, FILLER, sizeof *r);
+    split_session(&pair, role);
+    r->session = pair.rx;
+    *sender    = pair.rx;
+    start_session(&session);
+    CHECK(hydro_session_split_pending(&session, &r->pending, role) == 0);
+    CHECK(hydro_replay_init(&r->window, r->bitmap, COUNT(r->bitmap)) == 0);
+}
+
+/* The detached functions decrypt `m`, and only use the tag of `c`. */
+static int
+receive(receiver *r, method how, void *m, size_t m_maxlen, const uint8_t *c, size_t clen,
+        uint64_t msg_id, const void *ad, size_t adlen)
+{
+    const size_t mlen = clen - TAGBYTES;
+
+    switch (how) {
+    case DECRYPT:
+        return hydro_session_decrypt(&r->session, m, m_maxlen, c, clen, ad, adlen);
+    case DECRYPT_DETACHED:
+        return hydro_session_decrypt_detached(&r->session, m, mlen, &c[mlen], ad, adlen);
+    case DECRYPT_FINAL:
+        return hydro_session_decrypt_final(&r->session, m, m_maxlen, c, clen, ad, adlen);
+    case DECRYPT_AT:
+        return hydro_session_decrypt_at(&r->session, m, m_maxlen, c, clen, msg_id, ad, adlen);
+    case DECRYPT_DETACHED_AT:
+        return hydro_session_decrypt_detached_at(&r->session, m, mlen, &c[mlen], msg_id, ad, adlen);
+    case DECRYPT_AT_WINDOW:
+        return hydro_session_decrypt_at_window(&r->session, &r->window, m, m_maxlen, c, clen,
+                                               msg_id, ad, adlen);
+    case ADMIT:
+        return hydro_session_admit(&r->pending, &r->pair, &r->peer_index, m, m_maxlen, c, clen, ad,
+                                   adlen);
+    default:
+        return hydro_session_admit_at(&r->pending, &r->pair, &r->peer_index, &r->window, m,
+                                      m_maxlen, c, clen, msg_id, ad, adlen);
+    }
+}
+
+/* `m` is what the message decrypts to, or NULL if it must be rejected. */
+static void
+check_receive(receiver *r, method how, bool in_place, const uint8_t *m, const uint8_t *c,
+              size_t clen, uint64_t msg_id, const uint8_t *ad, size_t adlen)
+{
+    const size_t   mlen = clen - TAGBYTES;
+    const int      ret  = m != NULL ? 0 : -1;
+    uint8_t       *buf  = new_buffer(clen);
+    const uint8_t *in   = in_place ? buf : c;
+    uint8_t       *out  = in_place || mlen > 0 ? buf : NULL;
+
+    if (in_place || is_detached(how)) {
+        memcpy(buf, c, clen);
+    }
+    watch_buffer(buf, clen);
+    expect_zeros(buf, mlen);
+    if (m != NULL) {
+        memcpy(expected_memory(buf, mlen), m, mlen);
+    } else {
+        watch(r, sizeof *r);
+        if (how == ADMIT || how == ADMIT_AT) {
+            memset(expected_memory(&r->peer_index, sizeof r->peer_index), 0xff,
+                   sizeof r->peer_index);
+        }
+    }
+    CHECK_RETURNS(ret, receive(r, how, out, in_place ? clen : mlen, in, clen, msg_id, ad, adlen));
+    unwatch();
+    free_buffer(buf);
+}
+
+static void
+check_message(size_t mlen, size_t adlen, kind order)
+{
+    static const uint8_t ad_bytes[] = "some associated data";
+    const uint8_t       *ad         = adlen > 0 ? ad_bytes : NULL;
+    const uint64_t       msg_id     = 0x123456789abcdefULL;
+    const size_t         clen       = mlen + TAGBYTES;
+    uint8_t             *m          = new_buffer(mlen);
+    uint8_t             *c          = new_buffer(clen);
+    uint8_t             *c2         = new_buffer(clen);
+    uint8_t              out[129];
+    receiver             r;
+    hydro_session        start, after, session;
+    placement            where;
+    method               how;
+    kind                 accepted;
+    size_t               i;
+    int                  in_place;
+
+    set_context("mlen=%zu adlen=%zu kind=%d", mlen, adlen, order);
+    fill(m, mlen);
+    receiver_init(&r, &start, HYDRO_ROLE_RESPONDER);
+    CHECK(hydro_session_squeeze(&start, out, sizeof out) == 0); /* So that `squeezer` isn't empty */
+    after = start;
+    CHECK(seal(&after, DISJOINT, order, c, clen, mlen > 0 ? m : NULL, mlen, msg_id, ad, adlen) ==
+          0);
+    CHECK(guards_ok(c, clen) && guards_ok(m, mlen));
+    CHECK(order == ORDERED ? is_at_offset(&after, true, TAGBYTES)
+          : order == FINAL ? is_filled(&after, 0, sizeof after)
+                           : same_session(&after, &start));
+    for (where = IN_PLACE; where <= (order == FINAL ? IN_PLACE : DETACHED); where++) {
+        session = start;
+        CHECK(seal(&session, where, order, c2, clen, m, mlen, msg_id, ad, adlen) == 0);
+        CHECK(memcmp(c2, c, clen) == 0 && guards_ok(c2, clen) && same_session(&session, &after));
+    }
+    session = start;
+    watch(&session, sizeof session);
+    watch_buffer(c2, clen);
+    CHECK_MISUSE(BAD_LENGTH,
+                 seal(&session, DISJOINT, order, c2, clen - 1, m, mlen, msg_id, ad, adlen));
+    unwatch();
+
+    for (how = DECRYPT; how < METHODS; how++) {
+        accepted = how < DECRYPT_FINAL ? ORDERED : how == DECRYPT_FINAL ? FINAL : INDEXED;
+        for (in_place = 0; in_place < 2; in_place++) {
+            set_context("mlen=%zu adlen=%zu kind=%d method=%d in_place=%d", mlen, adlen, order, how,
+                        in_place);
+            receiver_init(&r, &session, HYDRO_ROLE_RESPONDER);
+            r.session    = start;
+            r.pending.rx = start;
+            if (order != accepted) {
+                check_receive(&r, how, in_place, NULL, c, clen, msg_id, ad, adlen);
+                continue;
+            }
+            if (mlen > 0 && !is_detached(how)) {
+                watch(&r, sizeof r);
+                watch_buffer(c2, clen);
+                CHECK_REFUSED(receive(&r, how, c2, mlen - 1, in_place ? c2 : c, clen, msg_id, ad,
+                                      adlen));
+                unwatch();
+            }
+            /* The first and the last byte of the message, and the whole tag. */
+            for (i = 0; i < clen; i = i == 0 && mlen > 1 ? mlen - 1 : i + 1) {
+                c[i] ^= (uint8_t) (1 << (i % 8));
+                check_receive(&r, how, in_place, NULL, c, clen, msg_id, ad, adlen);
+                c[i] ^= (uint8_t) (1 << (i % 8));
+            }
+            check_receive(&r, how, in_place, m, c, clen, msg_id, ad, adlen);
+            CHECK(same_session(how == ADMIT || how == ADMIT_AT ? &r.pair.rx : &r.session, &after));
+        }
+    }
+    free_buffer(m);
+    free_buffer(c);
+    free_buffer(c2);
+}
+
+static void
+test_messages(void)
+{
+    size_t i;
+    kind   order;
+
+    for (i = 0; i < COUNT(lengths); i++) {
+        for (order = ORDERED; order < KINDS; order++) {
+            check_message(lengths[i], 0, order);
+            check_message(lengths[i], 20, order);
+        }
     }
 }
 
@@ -1317,6 +1559,7 @@ static const test_case tests[] = {
     { "keys", test_keys },
     { "session_init", test_session_init },
     { "session_open", test_session_open },
+    { "messages", test_messages },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
