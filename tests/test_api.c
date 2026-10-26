@@ -1152,6 +1152,64 @@ test_admission(void)
 }
 
 static void
+test_windows(void)
+{
+    receiver      r;
+    hydro_session sender;
+    uint8_t       c[TAGBYTES + 5], m[TAGBYTES + 5];
+    int           i;
+
+    receiver_init(&r, &sender, HYDRO_ROLE_RESPONDER);
+    CHECK(hydro_session_encrypt_at(&sender, c, sizeof c, "hello", 5, 7, NULL, 0) == 0);
+
+    for (i = 0; i < 2; i++) {
+        set_context("window without %s", i == 0 ? "enough words" : "a bitmap");
+        r.window.word_count = i == 0 ? 1 : COUNT(r.bitmap);
+        r.window.bitmap     = i == 0 ? r.bitmap : NULL;
+        watch(&r, sizeof r);
+        watch_output(m, sizeof m);
+        CHECK_MISUSE(BAD_STATE, hydro_replay_accept(&r.window, 7));
+        CHECK_MISUSE(BAD_STATE,
+                     receive(&r, DECRYPT_AT_WINDOW, m, sizeof m, c, sizeof c, 7, NULL, 0));
+        CHECK_MISUSE(BAD_STATE, receive(&r, ADMIT_AT, m, sizeof m, c, sizeof c, 7, NULL, 0));
+        unwatch();
+    }
+
+    set_context("floor");
+    CHECK(hydro_replay_init_floor(&r.window, r.bitmap, COUNT(r.bitmap), 7) == 0);
+    for (i = 0; i < 2; i++) {
+        check_receive(&r, DECRYPT_AT_WINDOW, i, NULL, c, sizeof c, 7, NULL, 0);
+        check_receive(&r, ADMIT_AT, i, NULL, c, sizeof c, 7, NULL, 0);
+    }
+
+    set_context("replay");
+    CHECK(hydro_replay_init(&r.window, r.bitmap, COUNT(r.bitmap)) == 0);
+    check_receive(&r, DECRYPT_AT_WINDOW, false, (const uint8_t *) "hello", c, sizeof c, 7, NULL, 0);
+    CHECK(r.window.max_msg_id == 7);
+    check_receive(&r, DECRYPT_AT_WINDOW, false, NULL, c, sizeof c, 7, NULL, 0);
+    watch(&r, sizeof r);
+    watch_output(m, sizeof m);
+    CHECK_MISUSE(BAD_STATE, receive(&r, ADMIT_AT, m, sizeof m, c, sizeof c, 8, NULL, 0));
+}
+
+static void
+test_replay_misuse(void)
+{
+    hydro_replay_window win;
+    uint64_t            bitmap[4];
+
+    watch_output(&win, sizeof win);
+    watch_output(bitmap, sizeof bitmap);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_replay_init(NULL, bitmap, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_replay_init(&win, NULL, 4));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_replay_init(&win, bitmap, 0));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_replay_init(&win, bitmap, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_replay_init(&win, bitmap, SIZE_MAX / sizeof(uint64_t) + 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_replay_init_floor(&win, bitmap, 1, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_replay_accept(NULL, 1));
+}
+
+static void
 test_hash_updates(void)
 {
     uint8_t         *in = new_buffer(lengths[COUNT(lengths) - 1]);
@@ -1903,6 +1961,8 @@ static const test_case tests[] = {
     { "squeeze", test_squeeze },
     { "split", test_split },
     { "admission", test_admission },
+    { "windows", test_windows },
+    { "replay_misuse", test_replay_misuse },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
