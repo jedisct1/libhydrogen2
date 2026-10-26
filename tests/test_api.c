@@ -1209,6 +1209,122 @@ test_replay_misuse(void)
     CHECK_MISUSE(BAD_ARGUMENT, hydro_replay_accept(NULL, 1));
 }
 
+typedef struct replay_model {
+    uint64_t accepted[1000];
+    size_t   count;
+    uint64_t max;
+    uint64_t width;
+    uint64_t floor;
+    bool     has_floor;
+} replay_model;
+
+static bool
+model_replay_accept(replay_model *model, uint64_t msg_id)
+{
+    size_t i;
+
+    if ((model->has_floor && msg_id <= model->floor) ||
+        (model->count > 0 && msg_id < model->max && model->max - msg_id >= model->width)) {
+        return false;
+    }
+    for (i = 0; i < model->count; i++) {
+        if (model->accepted[i] == msg_id) {
+            return false;
+        }
+    }
+    model->max = model->count == 0 || msg_id > model->max ? msg_id : model->max;
+    model->accepted[model->count++] = msg_id;
+
+    return true;
+}
+
+static uint64_t
+random_msg_id(const replay_model *model)
+{
+    const uint64_t max = model->max;
+
+    switch (prng_below(16)) {
+    case 0:
+        return max - model->width - 1 + prng_below(3);
+    case 1:
+        return max + 64 * prng_below(6);
+    case 2:
+        return max + prng_below((size_t) (3 * model->width));
+    case 3:
+        return model->count > 0 ? model->accepted[prng_below(model->count)] : 0;
+    case 4:
+        return model->floor + prng_below(3) - 1;
+    case 5:
+        return prng_below(20) == 0 ? max + (prng() >> (1 + prng_below(63))) : max + 1;
+    case 6:
+    case 7:
+    case 8:
+        return max + 1 + prng_below(3);
+    default:
+        return max - prng_below((size_t) model->width + 70);
+    }
+}
+
+static void
+check_replay_model(size_t word_count, uint64_t start, bool has_floor)
+{
+    const size_t        size     = (word_count + 1) * sizeof(uint64_t);
+    uint64_t           *bitmap   = allocate(size);
+    replay_model        model    = { .floor = start, .has_floor = has_floor };
+    hydro_replay_window expected = { .bitmap = bitmap, .word_count = word_count };
+    hydro_replay_window win;
+    uint64_t            msg_id;
+    size_t              i;
+
+    set_context("word_count=%zu start=%llx has_floor=%d", word_count, (unsigned long long) start,
+                has_floor);
+    memset(bitmap, FILLER, size);
+    memset(&win, FILLER, sizeof win);
+    model.width = (uint64_t) (word_count - 1) * 64;
+    if (has_floor) {
+        CHECK(hydro_replay_init_floor(&win, bitmap, word_count, start) == 0);
+        expected.has_floor = 1;
+        expected.floor_id  = start;
+    } else {
+        CHECK(hydro_replay_init(&win, bitmap, word_count) == 0);
+    }
+    CHECK(memcmp(&win, &expected, sizeof win) == 0);
+    CHECK(is_filled(bitmap, 0, word_count * sizeof bitmap[0]));
+
+    for (i = 0; i < COUNT(model.accepted); i++) {
+        msg_id = i < 2 ? start + i * prng_below(100) : random_msg_id(&model);
+        if (model_replay_accept(&model, msg_id)) {
+            CHECK(hydro_replay_accept(&win, msg_id) == 0);
+            CHECK(win.has_max == 1 && win.max_msg_id == model.max);
+        } else {
+            watch(&win, sizeof win);
+            watch(bitmap, size);
+            CHECK_FAILS(hydro_replay_accept(&win, msg_id));
+            unwatch();
+        }
+    }
+    CHECK(is_filled(&bitmap[word_count], FILLER, sizeof bitmap[0]));
+    free(bitmap);
+}
+
+static void
+test_replay_model(void)
+{
+    static const size_t word_counts[] = { 2, 3, 4, 5, 8, 128 };
+    size_t              i;
+    int                 has_floor;
+
+    for (i = 0; i < COUNT(word_counts); i++) {
+        for (has_floor = 0; has_floor < 2; has_floor++) {
+            check_replay_model(word_counts[i], 0, has_floor);
+            check_replay_model(word_counts[i], prng(), has_floor);
+            check_replay_model(word_counts[i], prng() >> 32, has_floor);
+            check_replay_model(word_counts[i], UINT64_MAX - 2000, has_floor);
+        }
+        check_replay_model(word_counts[i], UINT64_MAX, true);
+    }
+}
+
 static void
 test_hash_updates(void)
 {
@@ -1963,6 +2079,7 @@ static const test_case tests[] = {
     { "admission", test_admission },
     { "windows", test_windows },
     { "replay_misuse", test_replay_misuse },
+    { "replay_model", test_replay_model },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
