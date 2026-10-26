@@ -1098,6 +1098,59 @@ test_split(void)
     CHECK_MISUSE(BAD_ARGUMENT, hydro_session_split_pending(&session, &pending, (hydro_role) 2));
 }
 
+/* An admitted pair is the one that a split gives, once the first message has been received. */
+static void
+check_admission(hydro_role role, bool is_indexed)
+{
+    const method       how   = is_indexed ? ADMIT_AT : ADMIT;
+    const uint8_t     *hello = (const uint8_t *) "hello";
+    receiver           r;
+    hydro_session      sender;
+    hydro_session_pair expected;
+    uint8_t            c[TAGBYTES + 5], m[TAGBYTES + 5];
+
+    set_context("role=%d indexed=%d", role, is_indexed);
+    receiver_init(&r, &sender, role);
+    split_session(&expected, role);
+    CHECK(seal(&sender, DISJOINT, is_indexed ? INDEXED : ORDERED, c, sizeof c, hello, 5, 7,
+               NULL, 0) == 0);
+    expected.rx = sender;
+
+    r.pending.peer_index = 3;
+    r.pending.peer_found = 0;
+    check_receive(&r, how, false, NULL, c, sizeof c, 7, NULL, 0);
+    r.pending.peer_found = 1;
+    check_receive(&r, how, true, hello, c, sizeof c, 7, NULL, 0);
+    CHECK(memcmp(&r.pair, &expected, sizeof expected) == 0 && r.peer_index == 3);
+    CHECK(is_filled(&r.pending, 0, sizeof r.pending));
+    if (is_indexed) {
+        CHECK(r.window.has_max == 1 && r.window.max_msg_id == 7);
+        CHECK(r.bitmap[0] == (uint64_t) 1 << 7 && r.bitmap[1] == 0 && r.bitmap[2] == 0);
+    }
+
+    receiver_init(&r, &sender, role);
+    if (is_indexed) {
+        CHECK(hydro_session_admit_at(&r.pending, &r.pair, NULL, &r.window, m, sizeof m, c, sizeof c,
+                                     8, NULL, 0) == -1);
+        CHECK(hydro_session_admit_at(&r.pending, &r.pair, NULL, &r.window, m, sizeof m, c, sizeof c,
+                                     7, NULL, 0) == 0);
+    } else {
+        CHECK(hydro_session_admit(&r.pending, &r.pair, NULL, m, sizeof m, c, sizeof c - 1, NULL,
+                                  0) == -1);
+        CHECK(hydro_session_admit(&r.pending, &r.pair, NULL, m, sizeof m, c, sizeof c, NULL,
+                                  0) == 0);
+    }
+}
+
+static void
+test_admission(void)
+{
+    check_admission(HYDRO_ROLE_INITIATOR, false);
+    check_admission(HYDRO_ROLE_INITIATOR, true);
+    check_admission(HYDRO_ROLE_RESPONDER, false);
+    check_admission(HYDRO_ROLE_RESPONDER, true);
+}
+
 static void
 test_hash_updates(void)
 {
@@ -1849,6 +1902,7 @@ static const test_case tests[] = {
     { "session_states", test_session_states },
     { "squeeze", test_squeeze },
     { "split", test_split },
+    { "admission", test_admission },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
