@@ -42,6 +42,7 @@ void       hydro_internal_test_rng_set_counter(uint64_t counter);
 
 #define GUARDBYTES 17 /* Odd, so that nothing is aligned */
 #define TAGBYTES   HYDRO_TAGBYTES
+#define BOXBYTES   HYDRO_SECRETBOX_HEADERBYTES
 
 static const char ctx[] = "test_api";
 
@@ -460,6 +461,7 @@ start_raw_session(hydro_session *session, const uint8_t secret[32], const uint8_
     session->squeeze_offset = 0;
 }
 
+/* `prefix` gets what a box and the header of a session start with: the header of a key, and a nonce. */
 static void
 start_with_nonce(hydro_session *session, uint8_t prefix[HYDRO_HEADERBYTES + 24], uint8_t mode,
                  const char *mode_ctx, const uint8_t any_key[HYDRO_KEYBYTES])
@@ -473,6 +475,18 @@ start_with_nonce(hydro_session *session, uint8_t prefix[HYDRO_HEADERBYTES + 24],
     memcpy(&block[6], mode_ctx, HYDRO_CONTEXTBYTES);
     memcpy(&block[14], &prefix[HYDRO_HEADERBYTES], 24);
     start_raw_session(session, &any_key[HYDRO_HEADERBYTES], block, sizeof block);
+}
+
+/* hydro_secretbox_encrypt(), for keys of any suite. */
+static void
+seal_raw_box(uint8_t *c, const uint8_t *m, size_t mlen, uint64_t msg_id, const char *box_ctx,
+             const uint8_t any_key[HYDRO_KEYBYTES])
+{
+    hydro_session session;
+
+    start_with_nonce(&session, c, 0x09, box_ctx, any_key);
+    CHECK(hydro_session_encrypt_at(&session, &c[BOXBYTES - TAGBYTES], mlen + TAGBYTES, m, mlen,
+                                   msg_id, NULL, 0) == 0);
 }
 
 static void
@@ -1325,6 +1339,130 @@ test_replay_model(void)
     }
 }
 
+/* `m` is what the box contains, or NULL if it must be rejected. */
+static void
+check_open_box(bool in_place, const uint8_t *m, const uint8_t *c, size_t clen, const uint8_t *keys,
+               size_t key_count)
+{
+    const size_t   mlen = clen - BOXBYTES;
+    const int      ret  = m != NULL ? 0 : -1;
+    uint8_t       *buf  = new_buffer(clen);
+    const uint8_t *in   = in_place ? buf : c;
+    uint8_t       *out  = in_place || mlen > 0 ? buf : NULL;
+    const size_t   size = in_place ? clen : mlen;
+    int            i;
+
+    if (in_place) {
+        memcpy(buf, c, clen);
+    }
+    watch_buffer(buf, clen);
+    for (i = key_count == 1 ? 0 : 1; i < 2; i++) {
+        expect_zeros(buf, mlen);
+        if (m != NULL) {
+            memcpy(expected_memory(buf, mlen), m, mlen);
+        }
+        CHECK_RETURNS(ret, i == 0 ? hydro_secretbox_decrypt(out, size, in, clen, 5, ctx, keys)
+                                  : hydro_secretbox_decrypt_keyring(out, size, in, clen, 5, ctx,
+                                                                    keys, key_count));
+    }
+    unwatch();
+    free_buffer(buf);
+}
+
+static void
+check_box(size_t mlen, size_t k, bool in_place)
+{
+    const size_t   clen = mlen + BOXBYTES;
+    uint8_t       *m    = new_buffer(mlen);
+    uint8_t       *c    = new_buffer(clen);
+    const uint8_t *in   = in_place ? c : mlen > 0 ? m : NULL;
+    size_t         i;
+
+    set_context("mlen=%zu k=%zu in_place=%d", mlen, k, in_place);
+    fill(m, mlen);
+    memcpy(c, m, mlen);
+    watch_buffer(c, clen);
+    CHECK_MISUSE(BAD_LENGTH, hydro_secretbox_encrypt(c, clen - 1, in, mlen, 5, ctx, ring[k]));
+    unwatch();
+    CHECK(hydro_secretbox_encrypt(c, clen, in, mlen, 5, ctx, ring[k]) == 0);
+    CHECK(guards_ok(c, clen) && guards_ok(m, mlen));
+    if (mlen > 0) {
+        watch_buffer(c, clen);
+        CHECK_REFUSED(hydro_secretbox_decrypt(c, mlen - 1, c, clen, 5, ctx, ring[k]));
+        CHECK_REFUSED(hydro_secretbox_decrypt_keyring(c, mlen - 1, c, clen, 5, ctx, ring[0],
+                                                      COUNT(ring)));
+        unwatch();
+    }
+
+    check_open_box(in_place, m, c, clen, ring[k], 1);
+    check_open_box(in_place, m, c, clen, ring[0], k + 1);
+    check_open_box(in_place, m, c, clen, ring[0], COUNT(ring));
+    if (k > 0) {
+        check_open_box(in_place, NULL, c, clen, ring[0], k);
+    }
+    /* Everything but the middle of the message. */
+    for (i = 0; i < clen; i = i == BOXBYTES - TAGBYTES && mlen > 1 ? i + mlen - 1 : i + 1) {
+        c[i] ^= (uint8_t) (1 << (i % 8));
+        check_open_box(in_place, NULL, c, clen, ring[0], COUNT(ring));
+        c[i] ^= (uint8_t) (1 << (i % 8));
+    }
+    free_buffer(m);
+    free_buffer(c);
+}
+
+static void
+test_secretbox(void)
+{
+    static const size_t mlens[] = { 0, 1, 29, 200, 9000 };
+    size_t              i, k;
+
+    for (i = 0; i < COUNT(mlens); i++) {
+        for (k = 0; k < COUNT(ring); k++) {
+            check_box(mlens[i], k, false);
+            check_box(mlens[i], k, true);
+        }
+    }
+}
+
+static void
+test_secretbox_misuse(void)
+{
+    const uint8_t *test = (const uint8_t *) "test";
+    uint8_t        c[BOXBYTES + 4], m[BOXBYTES + 4];
+    size_t         i, max;
+
+    seal_raw_box(c, test, 4, 5, ctx, key);
+    check_open_box(false, test, c, sizeof c, key, 1);
+    seal_raw_box(c, test, 4, 5, ctx, bad_key);
+    check_open_box(false, NULL, c, sizeof c, bad_key, 1);
+
+    watch_output(c, sizeof c);
+    watch_output(m, sizeof m);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_encrypt(NULL, SIZE_MAX, m, SIZE_MAX, 5, ctx, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_encrypt(c, sizeof c, NULL, SIZE_MAX, 5, ctx, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_encrypt(c, sizeof c, m, SIZE_MAX, 5, NULL, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_encrypt(c, sizeof c, m, SIZE_MAX, 5, ctx, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_encrypt(c, sizeof c, m, 4, 5, ctx, bad_key));
+    max = SIZE_MAX; /* The compiler must not see that `c` is smaller. */
+    CHECK_MISUSE(BAD_LENGTH, hydro_secretbox_encrypt(c, max, m, max - BOXBYTES + 1, 5, ctx, key));
+
+    i = SIZE_MAX / HYDRO_KEYBYTES + 1;
+    CHECK_REFUSED(hydro_secretbox_decrypt_keyring(NULL, 0, c, BOXBYTES + 1, 5, ctx, key, 1));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_secretbox_decrypt_keyring(NULL, 1, c, BOXBYTES, 5, ctx, key, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_decrypt_keyring(m, sizeof m, NULL, sizeof c, 5, ctx,
+                                                               key, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_decrypt_keyring(m, sizeof m, c, 1, 5, NULL, key, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_decrypt_keyring(m, sizeof m, c, 1, 5, ctx, NULL, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_decrypt_keyring(m, sizeof m, c, 1, 5, ctx, key, 0));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_decrypt_keyring(m, sizeof m, c, 1, 5, ctx, key, i));
+    for (i = 0; i < BOXBYTES; i++) {
+        CHECK_REFUSED(hydro_secretbox_decrypt(c, max, c, i, 5, ctx, key));
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_secretbox_decrypt(NULL, max, c, i, 5, ctx, key));
+        CHECK_REFUSED(hydro_secretbox_decrypt_keyring(c, max, c, i, 5, ctx, key, 1));
+    }
+}
+
 static void
 test_hash_updates(void)
 {
@@ -2080,6 +2218,8 @@ static const test_case tests[] = {
     { "windows", test_windows },
     { "replay_misuse", test_replay_misuse },
     { "replay_model", test_replay_model },
+    { "secretbox", test_secretbox },
+    { "secretbox_misuse", test_secretbox_misuse },
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
