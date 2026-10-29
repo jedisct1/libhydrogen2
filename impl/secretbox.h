@@ -111,3 +111,10 @@ hydro_secretbox_decrypt_keyring(void *m, size_t m_maxlen, const uint8_t *c, size
 
     return ok == 1U ? 0 : -1;
 }
+
+int
+hydro_secretbox_decrypt(void *m, size_t m_maxlen, const uint8_t *c, size_t clen, uint64_t msg_id,
+                        const char ctx[HYDRO_CONTEXTBYTES], const uint8_t key[HYDRO_KEYBYTES])
+{
+    return hydro_secretbox_decrypt_keyring(m, m_maxlen, c, clen, msg_id, ctx, key, 1);
+}

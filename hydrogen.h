@@ -397,6 +397,15 @@ int hydro_secretbox_encrypt(uint8_t       *c,
                             const uint8_t  key[HYDRO_KEYBYTES])
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_secretbox_decrypt(void          *m,
+                            size_t         m_maxlen,
+                            const uint8_t *c,
+                            size_t         clen,
+                            uint64_t       msg_id,
+                            const char     ctx[HYDRO_CONTEXTBYTES],
+                            const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
 int hydro_secretbox_decrypt_keyring(void          *m,
                                     size_t         m_maxlen,
                                     const uint8_t *c,
