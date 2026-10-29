@@ -385,6 +385,31 @@ int hydro_session_decrypt_at_window(const hydro_session *session,
 
 /* ------------------------------------------------------------------------ */
 
+#define HYDRO_SECRETBOX_HEADERBYTES (HYDRO_HEADERBYTES + HYDRO_SESSION_NONCEBYTES + \
+                                     HYDRO_TAGBYTES)
+
+int hydro_secretbox_encrypt(uint8_t       *c,
+                            size_t         c_maxlen,
+                            const void    *m,
+                            size_t         mlen,
+                            uint64_t       msg_id,
+                            const char     ctx[HYDRO_CONTEXTBYTES],
+                            const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_secretbox_decrypt_keyring(void          *m,
+                                    size_t         m_maxlen,
+                                    const uint8_t *c,
+                                    size_t         clen,
+                                    uint64_t       msg_id,
+                                    const char     ctx[HYDRO_CONTEXTBYTES],
+                                    const uint8_t *keys,
+                                    size_t         key_count)
+    HYDRO_WARN_UNUSED_RESULT;
+
+
+/* ------------------------------------------------------------------------ */
+
 #define HYDRO_HASH_BYTES     32
 #define HYDRO_HASH_BYTES_MIN 16
 

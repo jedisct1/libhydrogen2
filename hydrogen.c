@@ -28,5 +28,6 @@
 #include "impl/random.h"
 #include "impl/replay.h"
 #include "impl/pending.h"
+#include "impl/secretbox.h"
 #include "impl/hash.h"
 #include "impl/kdf.h"
