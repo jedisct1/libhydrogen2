@@ -31,3 +31,4 @@
 #include "impl/secretbox.h"
 #include "impl/hash.h"
 #include "impl/kdf.h"
+#include "impl/pwhash.h"
