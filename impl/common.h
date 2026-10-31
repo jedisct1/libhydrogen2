@@ -159,6 +159,16 @@ hydro_internal_copy_label(uint8_t dst[8], const char label[8])
 }
 
 static inline void
+hydro_internal_xor(uint8_t *dst, const uint8_t *src, size_t len)
+{
+    size_t i;
+
+    for (i = 0; i < len; i++) {
+        dst[i] = (uint8_t) (dst[i] ^ src[i]);
+    }
+}
+
+static inline void
 hydro_internal_copy_lanes(uint64_t *dst, const uint64_t *src, size_t count)
 {
     size_t i;

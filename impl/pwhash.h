@@ -5,6 +5,28 @@
  */
 
 #define HYDRO_INTERNAL_PWHASH_CHAINBYTES 64
+#define HYDRO_INTERNAL_PWHASH_CTX        "hydro_pw"
+
+/* What a record contains, after 3 zeros. */
+#define HYDRO_INTERNAL_PWHASH_BASE        3
+#define HYDRO_INTERNAL_PWHASH_CURR        (HYDRO_INTERNAL_PWHASH_BASE + 8)
+#define HYDRO_INTERNAL_PWHASH_SALT        (HYDRO_INTERNAL_PWHASH_CURR + 8)
+#define HYDRO_INTERNAL_PWHASH_PROOF       (HYDRO_INTERNAL_PWHASH_SALT + HYDRO_PWHASH_SALTBYTES)
+#define HYDRO_INTERNAL_PWHASH_MASK \
+    (HYDRO_INTERNAL_PWHASH_PROOF + HYDRO_INTERNAL_PWHASH_CHAINBYTES)
+#define HYDRO_INTERNAL_PWHASH_PARAMSBYTES (HYDRO_INTERNAL_PWHASH_MASK + 32)
+
+HYDRO_INTERNAL_STATIC_ASSERT(pwhash_storedbytes,
+                             HYDRO_PWHASH_STOREDBYTES == HYDRO_SECRETBOX_HEADERBYTES +
+                                                             HYDRO_INTERNAL_PWHASH_PARAMSBYTES);
+
+typedef struct hydro_internal_pwhash_params {
+    uint64_t opslimit_base;
+    uint64_t opslimit_curr;
+    uint8_t  salt[HYDRO_PWHASH_SALTBYTES];
+    uint8_t  proof[HYDRO_INTERNAL_PWHASH_CHAINBYTES];
+    uint8_t  wrapped_mask[32];
+} hydro_internal_pwhash_params;
 
 static void
 hydro_internal_pwhash_chain(uint8_t       chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
@@ -92,6 +114,78 @@ hydro_internal_pwhash_deterministic_chain(uint8_t     chain[HYDRO_INTERNAL_PWHAS
     hydro_internal_pwhash_chain(chain, salt, "pwh_detc", 0, opslimit);
 }
 
+static void
+hydro_internal_pwhash_base_chain(uint8_t     chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
+                                 const char *passwd, size_t passwd_len,
+                                 const uint8_t salt[HYDRO_PWHASH_SALTBYTES], uint64_t opslimit)
+{
+    uint8_t prefix[1 + 8 + HYDRO_PWHASH_SALTBYTES];
+
+    prefix[0] = HYDRO_SUITE_ID;
+    hydro_internal_copy_label(&prefix[1], "pwh_init");
+    hydro_internal_memcpy(&prefix[1 + 8], salt, HYDRO_PWHASH_SALTBYTES);
+    hydro_internal_pwhash_start(chain, prefix, sizeof prefix, passwd, passwd_len);
+    hydro_internal_pwhash_chain(chain, salt, "pwh_base", 0, opslimit);
+}
+
+static void
+hydro_internal_pwhash_xor_mask(uint8_t       mask[32],
+                               const uint8_t proof[HYDRO_INTERNAL_PWHASH_CHAINBYTES])
+{
+    uint8_t stream[32];
+
+    hydro_internal_pwhash_expand(stream, sizeof stream, proof, "pwh_wrap");
+    hydro_internal_xor(mask, stream, sizeof stream);
+    hydro_internal_wipe(stream, sizeof stream);
+}
+
+/* This key stays the same when a record is upgraded, or gets a new master key. */
+static void
+hydro_internal_pwhash_static_key(uint8_t       static_key[HYDRO_KEYBYTES],
+                                 const uint8_t h_base[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
+                                 const uint8_t random_mask[32], const char ctx[HYDRO_CONTEXTBYTES])
+{
+    uint8_t root[32];
+    uint8_t input[8 + HYDRO_CONTEXTBYTES];
+    uint8_t raw_id[4];
+
+    hydro_internal_pwhash_expand(root, sizeof root, h_base, "pwh_skey");
+    hydro_internal_xor(root, random_mask, sizeof root);
+    hydro_internal_copy_label(&input[8], ctx);
+    hydro_internal_copy_label(input, "pwh_ssec");
+    hydro_internal_prf(&static_key[HYDRO_HEADERBYTES], 32, root, sizeof root, input, sizeof input,
+                       HYDRO_INTERNAL_TRAILER_EMPTY);
+    hydro_internal_copy_label(input, "pwh_skid");
+    hydro_internal_prf(raw_id, sizeof raw_id, root, sizeof root, input, sizeof input,
+                       HYDRO_INTERNAL_TRAILER_EMPTY);
+    hydro_internal_header_set(static_key, hydro_internal_nonzero_key_id(raw_id));
+    hydro_internal_wipe(root, sizeof root);
+}
+
+/* The caller has to check the master key. The encryption can't fail after that. */
+static int
+hydro_internal_pwhash_seal(uint8_t                             stored[HYDRO_PWHASH_STOREDBYTES],
+                           const hydro_internal_pwhash_params *params,
+                           const uint8_t                       master_key[HYDRO_KEYBYTES])
+{
+    uint8_t packed[HYDRO_INTERNAL_PWHASH_PARAMSBYTES];
+    int     ret;
+
+    hydro_internal_memset(packed, 0, HYDRO_INTERNAL_PWHASH_BASE);
+    hydro_internal_store64_le(&packed[HYDRO_INTERNAL_PWHASH_BASE], params->opslimit_base);
+    hydro_internal_store64_le(&packed[HYDRO_INTERNAL_PWHASH_CURR], params->opslimit_curr);
+    hydro_internal_memcpy(&packed[HYDRO_INTERNAL_PWHASH_SALT], params->salt, sizeof params->salt);
+    hydro_internal_memcpy(&packed[HYDRO_INTERNAL_PWHASH_PROOF], params->proof,
+                          sizeof params->proof);
+    hydro_internal_memcpy(&packed[HYDRO_INTERNAL_PWHASH_MASK], params->wrapped_mask,
+                          sizeof params->wrapped_mask);
+    ret = hydro_secretbox_encrypt(stored, HYDRO_PWHASH_STOREDBYTES, packed, sizeof packed, 0,
+                                  HYDRO_INTERNAL_PWHASH_CTX, master_key);
+    hydro_internal_wipe(packed, sizeof packed);
+
+    return ret;
+}
+
 int
 hydro_pwhash_deterministic(uint8_t derived_key[HYDRO_KEYBYTES], const char *passwd,
                            size_t passwd_len, const char ctx[HYDRO_CONTEXTBYTES],
@@ -144,4 +238,45 @@ hydro_pwhash_deterministic_bytes(uint8_t *out, size_t out_len, const char *passw
     hydro_internal_wipe(chain, sizeof chain);
 
     return 0;
+}
+
+int
+hydro_pwhash_create(uint8_t stored[HYDRO_PWHASH_STOREDBYTES],
+                    uint8_t static_key_out[HYDRO_KEYBYTES], const char *passwd, size_t passwd_len,
+                    const char    ctx[HYDRO_CONTEXTBYTES],
+                    const uint8_t master_key[HYDRO_KEYBYTES], uint64_t opslimit)
+{
+    hydro_internal_pwhash_params params;
+    uint8_t                      h_base[HYDRO_INTERNAL_PWHASH_CHAINBYTES];
+    uint8_t                      random_mask[32];
+    int                          ret;
+
+    if (stored == NULL || (passwd == NULL && passwd_len > 0) || master_key == NULL ||
+        (static_key_out == NULL) != (ctx == NULL) || opslimit < 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (master_key[0] != HYDRO_SUITE_ID) {
+        hydro_internal_wipe(stored, HYDRO_PWHASH_STOREDBYTES);
+        if (static_key_out != NULL) {
+            hydro_internal_wipe(static_key_out, HYDRO_KEYBYTES);
+        }
+        return -1;
+    }
+    hydro_random_buf(params.salt, sizeof params.salt);
+    hydro_random_buf(random_mask, sizeof random_mask);
+    params.opslimit_base = opslimit;
+    params.opslimit_curr = opslimit;
+    hydro_internal_pwhash_base_chain(h_base, passwd, passwd_len, params.salt, opslimit);
+    hydro_internal_pwhash_expand(params.proof, sizeof params.proof, h_base, "pwh_vrfy");
+    hydro_internal_memcpy(params.wrapped_mask, random_mask, sizeof random_mask);
+    hydro_internal_pwhash_xor_mask(params.wrapped_mask, params.proof);
+    ret = hydro_internal_pwhash_seal(stored, &params, master_key);
+    if (static_key_out != NULL && ctx != NULL) {
+        hydro_internal_pwhash_static_key(static_key_out, h_base, random_mask, ctx);
+    }
+    HYDRO_INTERNAL_WIPE_OBJECT(&params);
+    hydro_internal_wipe(h_base, sizeof h_base);
+    hydro_internal_wipe(random_mask, sizeof random_mask);
+
+    return ret;
 }

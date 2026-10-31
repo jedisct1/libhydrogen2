@@ -518,6 +518,7 @@ void hydro_session_pending_wipe(hydro_session_pending *pending);
 /* ------------------------------------------------------------------------ */
 
 #define HYDRO_PWHASH_SALTBYTES   16
+#define HYDRO_PWHASH_STOREDBYTES (HYDRO_SECRETBOX_HEADERBYTES + 131)
 
 #define HYDRO_PWHASH_OPSLIMIT_DEFAULT 1000000ULL
 
@@ -538,6 +539,18 @@ int hydro_pwhash_deterministic_bytes(uint8_t       *out,
                                      const uint8_t  master_key[HYDRO_KEYBYTES],
                                      const uint8_t  salt[HYDRO_PWHASH_SALTBYTES],
                                      uint64_t       opslimit)
+    HYDRO_WARN_UNUSED_RESULT;
+
+
+/* ------------------------------------------------------------------------ */
+
+int hydro_pwhash_create(uint8_t       stored[HYDRO_PWHASH_STOREDBYTES],
+                        uint8_t       static_key_out[HYDRO_KEYBYTES],
+                        const char   *passwd,
+                        size_t        passwd_len,
+                        const char    ctx[HYDRO_CONTEXTBYTES],
+                        const uint8_t master_key[HYDRO_KEYBYTES],
+                        uint64_t      opslimit)
     HYDRO_WARN_UNUSED_RESULT;
 
 
