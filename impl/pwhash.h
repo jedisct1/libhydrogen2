@@ -119,3 +119,29 @@ hydro_pwhash_deterministic(uint8_t derived_key[HYDRO_KEYBYTES], const char *pass
 
     return 0;
 }
+
+int
+hydro_pwhash_deterministic_bytes(uint8_t *out, size_t out_len, const char *passwd,
+                                 size_t passwd_len, const char ctx[HYDRO_CONTEXTBYTES],
+                                 const uint8_t master_key[HYDRO_KEYBYTES],
+                                 const uint8_t salt[HYDRO_PWHASH_SALTBYTES], uint64_t opslimit)
+{
+    uint8_t *buf;
+    uint8_t  chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES];
+
+    if ((out == NULL && out_len > 0) || (passwd == NULL && passwd_len > 0) || ctx == NULL ||
+        salt == NULL || opslimit < 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    buf = hydro_internal_out(out, out_len);
+    if (master_key != NULL && master_key[0] != HYDRO_SUITE_ID) {
+        hydro_internal_memset(buf, 0, out_len);
+        return -1;
+    }
+    hydro_internal_pwhash_deterministic_chain(chain, passwd, passwd_len, ctx, master_key, salt,
+                                              opslimit);
+    hydro_internal_pwhash_expand(buf, out_len, chain, "pwh_draw");
+    hydro_internal_wipe(chain, sizeof chain);
+
+    return 0;
+}

@@ -530,6 +530,16 @@ int hydro_pwhash_deterministic(uint8_t       derived_key[HYDRO_KEYBYTES],
                                uint64_t      opslimit)
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_pwhash_deterministic_bytes(uint8_t       *out,
+                                     size_t         out_len,
+                                     const char    *passwd,
+                                     size_t         passwd_len,
+                                     const char     ctx[HYDRO_CONTEXTBYTES],
+                                     const uint8_t  master_key[HYDRO_KEYBYTES],
+                                     const uint8_t  salt[HYDRO_PWHASH_SALTBYTES],
+                                     uint64_t       opslimit)
+    HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 
