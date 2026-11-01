@@ -1712,6 +1712,34 @@ test_pwhash_create(void)
 }
 
 static void
+test_pwhash_updates(void)
+{
+    const size_t len = HYDRO_PWHASH_STOREDBYTES;
+    uint8_t      rec[HYDRO_PWHASH_STOREDBYTES];
+    uint8_t      static_key[HYDRO_KEYBYTES], derived[HYDRO_KEYBYTES];
+
+    CHECK(hydro_pwhash_create(rec, static_key, "pass", 4, ctx, key, OPSLIMIT) == 0);
+    CHECK(hydro_pwhash_upgrade(rec, len, key, OPSLIMIT + 7) == 0);
+    watch(rec, len);
+    watch_output(derived, sizeof derived);
+    CHECK_FAILS(hydro_pwhash_upgrade(rec, len, key, OPSLIMIT + 6));
+    CHECK_FAILS(hydro_pwhash_verify(rec, len, "pass", 4, key, OPSLIMIT + 6));
+    CHECK_WORKS(hydro_pwhash_verify(rec, len, "pass", 4, key, OPSLIMIT + 7));
+    CHECK_FAILS(hydro_pwhash_verify(rec, len, "pasS", 4, key, OPSLIMIT + 7));
+    expect_zeros(derived, sizeof derived);
+    CHECK_FAILS(hydro_pwhash_derive_static_key(derived, rec, len, "pasS", 4, ctx, key, 1000));
+    CHECK_FAILS(hydro_pwhash_reencrypt(rec, len, key, bad_key));
+    unwatch();
+
+    CHECK(hydro_pwhash_upgrade(rec, len, key, OPSLIMIT + 20) == 0);
+    CHECK(hydro_pwhash_reencrypt(rec, len, key, ring[0]) == 0);
+    check_unusable_record(rec, key, 1);
+    CHECK(hydro_pwhash_derive_static_key(derived, rec, len, "pass", 4, ctx, ring[0],
+                                         OPSLIMIT + 20) == 0);
+    CHECK(memcmp(derived, static_key, sizeof derived) == 0);
+}
+
+static void
 test_random(void)
 {
     uint8_t out[1000 + 1], out2[16];
@@ -2362,6 +2390,7 @@ static const test_case tests[] = {
     { "pwhash_deterministic", test_pwhash_deterministic },
     { "pwhash_records", test_pwhash_records },
     { "pwhash_create", test_pwhash_create },
+    { "pwhash_updates", test_pwhash_updates },
     { "random", test_random },
 #ifdef REPRODUCIBLE_DRBG
     { "drbg", test_drbg },
