@@ -1613,6 +1613,7 @@ test_pwhash_deterministic(void)
 
 #define PARAMSBYTES (HYDRO_PWHASH_STOREDBYTES - BOXBYTES)
 #define PARAMS_BASE 3
+#define PARAMS_CURR 11
 
 static const char pwhash_ctx[] = "hydro_pw";
 
@@ -1709,6 +1710,47 @@ test_pwhash_create(void)
     CHECK_FAILS(hydro_pwhash_create(stored, sk, "pass", 4, ctx, bad_key, 5));
     expect_zeros(stored, sizeof stored);
     CHECK_FAILS(hydro_pwhash_create(stored, NULL, "pass", 4, NULL, bad_key, 5));
+}
+
+static void
+test_pwhash_inspect(void)
+{
+    const size_t      len = HYDRO_PWHASH_STOREDBYTES;
+    hydro_pwhash_info info;
+    uint8_t           rec[HYDRO_PWHASH_STOREDBYTES];
+    uint8_t           params[PARAMSBYTES];
+    size_t            k;
+
+    for (k = 0; k < COUNT(ring); k++) {
+        set_context("key %zu", k);
+        make_record(rec, ring[k]);
+        CHECK_DRAWS(0, CHECK(hydro_pwhash_inspect(&info, rec, len, ring[0], COUNT(ring), 1) == 0));
+        CHECK(info_is(&info, OPSLIMIT, OPSLIMIT, OPSLIMIT, k));
+        CHECK(hydro_pwhash_verify_keyring(rec, len, "pass", 4, ring[0], COUNT(ring), OPSLIMIT) ==
+              0);
+        if (k > 0) {
+            check_unusable_record(rec, ring[0], k);
+        }
+    }
+
+    set_context("targets");
+    make_record(rec, key);
+    CHECK(hydro_pwhash_inspect(&info, rec, len, key, 1, OPSLIMIT + 1) == 0);
+    CHECK(info_is(&info, OPSLIMIT, OPSLIMIT, OPSLIMIT + 1, 0));
+    CHECK(hydro_pwhash_upgrade(rec, len, key, OPSLIMIT + 5) == 0);
+    CHECK(hydro_pwhash_inspect(&info, rec, len, key, 1, OPSLIMIT) == 0);
+    CHECK(info_is(&info, OPSLIMIT, OPSLIMIT + 5, OPSLIMIT + 5, 0));
+
+    /* The functions that must not run the chain would never return. */
+    set_context("huge limits");
+    CHECK(hydro_secretbox_decrypt(params, sizeof params, rec, len, 0, pwhash_ctx, key) == 0);
+    store64_le(&params[PARAMS_BASE], UINT64_MAX - 1);
+    store64_le(&params[PARAMS_CURR], UINT64_MAX);
+    CHECK(hydro_secretbox_encrypt(rec, len, params, sizeof params, 0, pwhash_ctx, key) == 0);
+    CHECK(hydro_pwhash_inspect(&info, rec, len, key, 1, 5) == 0);
+    CHECK(info_is(&info, UINT64_MAX - 1, UINT64_MAX, UINT64_MAX, 0));
+    CHECK(hydro_pwhash_verify(rec, len, "pass", 4, key, UINT64_MAX - 1) == -1);
+    CHECK(hydro_pwhash_upgrade(rec, len, key, UINT64_MAX - 1) == -1);
 }
 
 static void
@@ -2390,6 +2432,7 @@ static const test_case tests[] = {
     { "pwhash_deterministic", test_pwhash_deterministic },
     { "pwhash_records", test_pwhash_records },
     { "pwhash_create", test_pwhash_create },
+    { "pwhash_inspect", test_pwhash_inspect },
     { "pwhash_updates", test_pwhash_updates },
     { "random", test_random },
 #ifdef REPRODUCIBLE_DRBG
