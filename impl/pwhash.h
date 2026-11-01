@@ -432,3 +432,34 @@ hydro_pwhash_reencrypt(uint8_t *stored, size_t stored_len,
 
     return ret;
 }
+
+int
+hydro_pwhash_upgrade(uint8_t *stored, size_t stored_len,
+                     const uint8_t master_key[HYDRO_KEYBYTES], uint64_t opslimit_new)
+{
+    hydro_internal_pwhash_params params;
+    int                          ret = -1;
+
+    if (stored == NULL || master_key == NULL || opslimit_new < 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (stored_len != HYDRO_PWHASH_STOREDBYTES) {
+        return -1;
+    }
+    if (hydro_internal_pwhash_open(&params, hydro_internal_in(stored, HYDRO_PWHASH_STOREDBYTES),
+                                   master_key, 1) != 0) {
+        return -1;
+    }
+    if (opslimit_new >= params.opslimit_curr) {
+        hydro_internal_pwhash_xor_mask(params.wrapped_mask, params.proof);
+        hydro_internal_pwhash_chain(params.proof, params.salt, "pwh_upgr", params.opslimit_curr,
+                                    opslimit_new);
+        hydro_internal_pwhash_xor_mask(params.wrapped_mask, params.proof);
+        params.opslimit_curr = opslimit_new;
+        ret = hydro_internal_pwhash_seal(hydro_internal_out(stored, HYDRO_PWHASH_STOREDBYTES),
+                                         &params, master_key);
+    }
+    HYDRO_INTERNAL_WIPE_OBJECT(&params);
+
+    return ret;
+}

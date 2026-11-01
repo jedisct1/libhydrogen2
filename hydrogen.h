@@ -586,6 +586,12 @@ int hydro_pwhash_reencrypt(uint8_t       *stored,
                            const uint8_t  new_master_key[HYDRO_KEYBYTES])
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_pwhash_upgrade(uint8_t       *stored,
+                         size_t         stored_len,
+                         const uint8_t  master_key[HYDRO_KEYBYTES],
+                         uint64_t       opslimit_new)
+    HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 
