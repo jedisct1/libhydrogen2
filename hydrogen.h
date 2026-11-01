@@ -592,6 +592,22 @@ int hydro_pwhash_upgrade(uint8_t       *stored,
                          uint64_t       opslimit_new)
     HYDRO_WARN_UNUSED_RESULT;
 
+typedef struct hydro_pwhash_info {
+    uint64_t opslimit_base;
+    uint64_t opslimit_curr;
+    uint64_t effective_opslimit;
+    size_t   master_key_index;
+    bool     needs_rebase;
+} hydro_pwhash_info;
+
+int hydro_pwhash_inspect(hydro_pwhash_info *info,
+                         const uint8_t     *stored,
+                         size_t             stored_len,
+                         const uint8_t     *master_keys,
+                         size_t             master_key_count,
+                         uint64_t           target_opslimit)
+    HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 

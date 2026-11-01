@@ -463,3 +463,40 @@ hydro_pwhash_upgrade(uint8_t *stored, size_t stored_len,
 
     return ret;
 }
+
+int
+hydro_pwhash_inspect(hydro_pwhash_info *info, const uint8_t *stored, size_t stored_len,
+                     const uint8_t *master_keys, size_t master_key_count, uint64_t target_opslimit)
+{
+    hydro_internal_pwhash_params params;
+    const uint8_t               *record;
+    const uint8_t               *ring;
+    size_t                       i;
+    int                          ret = -1;
+
+    if (info == NULL || stored == NULL || master_keys == NULL ||
+        !hydro_internal_count_ok(master_key_count, HYDRO_KEYBYTES) || target_opslimit < 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (stored_len != HYDRO_PWHASH_STOREDBYTES) {
+        return -1;
+    }
+    record = hydro_internal_in(stored, HYDRO_PWHASH_STOREDBYTES);
+    ring   = hydro_internal_in(master_keys, master_key_count * HYDRO_KEYBYTES);
+    HYDRO_INTERNAL_WIPE_OBJECT(info);
+    info->master_key_index = SIZE_MAX;
+    for (i = 0; i < master_key_count && ret != 0; i++) {
+        ret = hydro_internal_pwhash_open(&params, record, &ring[i * HYDRO_KEYBYTES], 1);
+        if (ret == 0) {
+            info->opslimit_base      = params.opslimit_base;
+            info->opslimit_curr      = params.opslimit_curr;
+            info->effective_opslimit = params.opslimit_curr > target_opslimit ? params.opslimit_curr
+                                                                              : target_opslimit;
+            info->needs_rebase       = info->opslimit_base < info->effective_opslimit;
+            info->master_key_index   = i;
+        }
+    }
+    HYDRO_INTERNAL_WIPE_OBJECT(&params);
+
+    return ret;
+}
