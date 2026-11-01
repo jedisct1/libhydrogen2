@@ -570,6 +570,16 @@ int hydro_pwhash_verify_keyring(const uint8_t *stored,
                                 uint64_t       opslimit_max)
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_pwhash_derive_static_key(uint8_t        static_key[HYDRO_KEYBYTES],
+                                   const uint8_t *stored,
+                                   size_t         stored_len,
+                                   const char    *passwd,
+                                   size_t         passwd_len,
+                                   const char     ctx[HYDRO_CONTEXTBYTES],
+                                   const uint8_t  master_key[HYDRO_KEYBYTES],
+                                   uint64_t       opslimit_max)
+    HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 

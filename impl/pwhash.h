@@ -371,3 +371,38 @@ hydro_pwhash_verify(const uint8_t *stored, size_t stored_len, const char *passwd
     return hydro_pwhash_verify_keyring(stored, stored_len, passwd, passwd_len, master_key, 1,
                                        opslimit_max);
 }
+
+int
+hydro_pwhash_derive_static_key(uint8_t static_key[HYDRO_KEYBYTES], const uint8_t *stored,
+                               size_t stored_len, const char *passwd, size_t passwd_len,
+                               const char    ctx[HYDRO_CONTEXTBYTES],
+                               const uint8_t master_key[HYDRO_KEYBYTES],
+                               uint64_t      opslimit_max)
+{
+    hydro_internal_pwhash_params params;
+    uint8_t                      h_base[HYDRO_INTERNAL_PWHASH_CHAINBYTES];
+    int                          ret;
+
+    if (static_key == NULL || stored == NULL || (passwd == NULL && passwd_len > 0) || ctx == NULL ||
+        master_key == NULL || opslimit_max < 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (stored_len != HYDRO_PWHASH_STOREDBYTES) {
+        return -1;
+    }
+    ret = hydro_internal_pwhash_open(&params, hydro_internal_in(stored, HYDRO_PWHASH_STOREDBYTES),
+                                     master_key, 1);
+    if (ret == 0) {
+        ret = hydro_internal_pwhash_check(h_base, &params, passwd, passwd_len, opslimit_max);
+    }
+    if (ret == 0) {
+        hydro_internal_pwhash_xor_mask(params.wrapped_mask, params.proof);
+        hydro_internal_pwhash_static_key(static_key, h_base, params.wrapped_mask, ctx);
+    } else {
+        hydro_internal_wipe(static_key, HYDRO_KEYBYTES);
+    }
+    HYDRO_INTERNAL_WIPE_OBJECT(&params);
+    hydro_internal_wipe(h_base, sizeof h_base);
+
+    return ret;
+}
