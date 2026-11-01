@@ -406,3 +406,29 @@ hydro_pwhash_derive_static_key(uint8_t static_key[HYDRO_KEYBYTES], const uint8_t
 
     return ret;
 }
+
+int
+hydro_pwhash_reencrypt(uint8_t *stored, size_t stored_len,
+                       const uint8_t master_key[HYDRO_KEYBYTES],
+                       const uint8_t new_master_key[HYDRO_KEYBYTES])
+{
+    hydro_internal_pwhash_params params;
+    int                          ret;
+
+    if (stored == NULL || master_key == NULL || new_master_key == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (stored_len != HYDRO_PWHASH_STOREDBYTES) {
+        return -1;
+    }
+    if (new_master_key[0] != HYDRO_SUITE_ID ||
+        hydro_internal_pwhash_open(&params, hydro_internal_in(stored, HYDRO_PWHASH_STOREDBYTES),
+                                   master_key, 1) != 0) {
+        return -1;
+    }
+    ret = hydro_internal_pwhash_seal(hydro_internal_out(stored, HYDRO_PWHASH_STOREDBYTES), &params,
+                                     new_master_key);
+    HYDRO_INTERNAL_WIPE_OBJECT(&params);
+
+    return ret;
+}
