@@ -363,3 +363,11 @@ hydro_pwhash_verify_keyring(const uint8_t *stored, size_t stored_len, const char
 
     return ret;
 }
+
+int
+hydro_pwhash_verify(const uint8_t *stored, size_t stored_len, const char *passwd, size_t passwd_len,
+                    const uint8_t master_key[HYDRO_KEYBYTES], uint64_t opslimit_max)
+{
+    return hydro_pwhash_verify_keyring(stored, stored_len, passwd, passwd_len, master_key, 1,
+                                       opslimit_max);
+}
