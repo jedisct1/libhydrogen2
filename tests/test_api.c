@@ -43,6 +43,7 @@ void       hydro_internal_test_rng_set_counter(uint64_t counter);
 #define GUARDBYTES 17 /* Odd, so that nothing is aligned */
 #define TAGBYTES   HYDRO_TAGBYTES
 #define BOXBYTES   HYDRO_SECRETBOX_HEADERBYTES
+#define OPSLIMIT   10
 
 static const char ctx[] = "test_api";
 
@@ -1610,6 +1611,106 @@ test_pwhash_deterministic(void)
     CHECK_FAILS(hydro_pwhash_deterministic_bytes(out, 9, "pass", 4, ctx, bad_key, salt, 5));
 }
 
+#define PARAMSBYTES (HYDRO_PWHASH_STOREDBYTES - BOXBYTES)
+#define PARAMS_BASE 3
+
+static const char pwhash_ctx[] = "hydro_pw";
+
+static void
+make_record(uint8_t stored[HYDRO_PWHASH_STOREDBYTES], const uint8_t mk[HYDRO_KEYBYTES])
+{
+    CHECK(hydro_pwhash_create(stored, NULL, "pass", 4, NULL, mk, OPSLIMIT) == 0);
+}
+
+static bool
+info_is(const hydro_pwhash_info *info, uint64_t base, uint64_t curr, uint64_t effective,
+        size_t master_key_index)
+{
+    return info->opslimit_base == base && info->opslimit_curr == curr &&
+           info->effective_opslimit == effective && info->master_key_index == master_key_index &&
+           info->needs_rebase == (base < effective);
+}
+
+static void
+check_unusable_record(uint8_t stored[HYDRO_PWHASH_STOREDBYTES], const uint8_t *mks, size_t mk_count)
+{
+    const size_t      len = HYDRO_PWHASH_STOREDBYTES;
+    hydro_pwhash_info info;
+    uint8_t           static_key[HYDRO_KEYBYTES];
+
+    watch(stored, len);
+    watch_output(static_key, sizeof static_key);
+    CHECK_FAILS(hydro_pwhash_verify_keyring(stored, len, "pass", 4, mks, mk_count, 1000));
+    expect_zeros(static_key, sizeof static_key);
+    CHECK_FAILS(hydro_pwhash_derive_static_key(static_key, stored, len, "pass", 4, ctx, mks, 1000));
+    CHECK_FAILS(hydro_pwhash_reencrypt(stored, len, mks, key));
+    CHECK_FAILS(hydro_pwhash_upgrade(stored, len, mks, 1000));
+    memset(&info, FILLER, sizeof info);
+    CHECK_FAILS(hydro_pwhash_inspect(&info, stored, len, mks, mk_count, 1000));
+    CHECK(info_is(&info, 0, 0, 0, SIZE_MAX));
+    unwatch();
+}
+
+static void
+test_pwhash_records(void)
+{
+    static const struct {
+        const char *what;
+        size_t      offset;
+        uint8_t     value;
+    } changes[] = {
+        { "reserved byte 0", 0, 1 },
+        { "reserved byte 1", 1, 1 },
+        { "reserved byte 2", 2, 1 },
+        { "opslimit_base = 0", PARAMS_BASE, 0 },
+        { "opslimit_base > opslimit_curr", PARAMS_BASE, OPSLIMIT + 1 },
+    };
+    uint8_t stored[HYDRO_PWHASH_STOREDBYTES];
+    uint8_t params[PARAMSBYTES];
+    uint8_t before;
+    size_t  i;
+
+    make_record(stored, key);
+    CHECK(hydro_secretbox_decrypt(params, sizeof params, stored, sizeof stored, 0, pwhash_ctx,
+                                  key) == 0);
+    for (i = 0; i < COUNT(changes); i++) {
+        set_context("%s", changes[i].what);
+        before                    = params[changes[i].offset];
+        params[changes[i].offset] = changes[i].value;
+        CHECK(hydro_secretbox_encrypt(stored, sizeof stored, params, sizeof params, 0, pwhash_ctx,
+                                      key) == 0);
+        check_unusable_record(stored, key, 1);
+        params[changes[i].offset] = before;
+    }
+    set_context("key of another suite");
+    seal_raw_box(stored, params, sizeof params, 0, pwhash_ctx, bad_key);
+    check_unusable_record(stored, bad_key, 1);
+}
+
+static void
+test_pwhash_create(void)
+{
+    uint8_t stored[HYDRO_PWHASH_STOREDBYTES];
+    uint8_t sk[HYDRO_KEYBYTES];
+
+    CHECK(hydro_pwhash_create(stored, NULL, NULL, 0, NULL, key, 1) == 0);
+    CHECK(hydro_pwhash_verify(stored, sizeof stored, NULL, 0, key, 1) == 0);
+
+    watch_output(stored, sizeof stored);
+    watch_output(sk, sizeof sk);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_create(NULL, sk, "pass", 4, ctx, key, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_create(stored, NULL, "pass", 4, ctx, key, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_create(stored, sk, "pass", 4, NULL, key, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_create(stored, sk, NULL, 4, ctx, key, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_create(stored, sk, "pass", 4, ctx, NULL, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_create(stored, sk, "pass", 4, ctx, key, 0));
+    expect_zeros(stored, sizeof stored);
+    expect_zeros(sk, sizeof sk);
+    CHECK_FAILS(hydro_pwhash_create(stored, sk, "pass", 4, ctx, bad_key, 5));
+    expect_zeros(stored, sizeof stored);
+    CHECK_FAILS(hydro_pwhash_create(stored, NULL, "pass", 4, NULL, bad_key, 5));
+}
+
 static void
 test_random(void)
 {
@@ -2259,6 +2360,8 @@ static const test_case tests[] = {
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
     { "pwhash_deterministic", test_pwhash_deterministic },
+    { "pwhash_records", test_pwhash_records },
+    { "pwhash_create", test_pwhash_create },
     { "random", test_random },
 #ifdef REPRODUCIBLE_DRBG
     { "drbg", test_drbg },
