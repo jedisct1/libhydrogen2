@@ -553,6 +553,15 @@ int hydro_pwhash_create(uint8_t       stored[HYDRO_PWHASH_STOREDBYTES],
                         uint64_t      opslimit)
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_pwhash_verify_keyring(const uint8_t *stored,
+                                size_t         stored_len,
+                                const char    *passwd,
+                                size_t         passwd_len,
+                                const uint8_t *master_keys,
+                                size_t         master_key_count,
+                                uint64_t       opslimit_max)
+    HYDRO_WARN_UNUSED_RESULT;
+
 
 /* ------------------------------------------------------------------------ */
 

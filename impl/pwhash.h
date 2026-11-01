@@ -186,6 +186,60 @@ hydro_internal_pwhash_seal(uint8_t                             stored[HYDRO_PWHA
     return ret;
 }
 
+static int
+hydro_internal_pwhash_open(hydro_internal_pwhash_params *params,
+                           const uint8_t                 stored[HYDRO_PWHASH_STOREDBYTES],
+                           const uint8_t                *master_keys,
+                           size_t                        key_count)
+{
+    uint8_t packed[HYDRO_INTERNAL_PWHASH_PARAMSBYTES];
+    int     ret;
+
+    ret = hydro_secretbox_decrypt_keyring(packed, sizeof packed, stored, HYDRO_PWHASH_STOREDBYTES,
+                                          0, HYDRO_INTERNAL_PWHASH_CTX, master_keys, key_count);
+    params->opslimit_base = hydro_internal_load64_le(&packed[HYDRO_INTERNAL_PWHASH_BASE]);
+    params->opslimit_curr = hydro_internal_load64_le(&packed[HYDRO_INTERNAL_PWHASH_CURR]);
+    hydro_internal_memcpy(params->salt, &packed[HYDRO_INTERNAL_PWHASH_SALT], sizeof params->salt);
+    hydro_internal_memcpy(params->proof, &packed[HYDRO_INTERNAL_PWHASH_PROOF],
+                          sizeof params->proof);
+    hydro_internal_memcpy(params->wrapped_mask, &packed[HYDRO_INTERNAL_PWHASH_MASK],
+                          sizeof params->wrapped_mask);
+    if (packed[0] != 0 || packed[1] != 0 || packed[2] != 0 || params->opslimit_base < 1 ||
+        params->opslimit_base > params->opslimit_curr) {
+        ret = -1;
+    }
+    hydro_internal_wipe(packed, sizeof packed);
+    if (ret != 0) {
+        HYDRO_INTERNAL_WIPE_OBJECT(params);
+    }
+    return ret;
+}
+
+static int
+hydro_internal_pwhash_check(uint8_t h_base[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
+                            const hydro_internal_pwhash_params *params, const char *passwd,
+                            size_t passwd_len, uint64_t opslimit_max)
+{
+    uint8_t  proof[HYDRO_INTERNAL_PWHASH_CHAINBYTES];
+    uint32_t ok;
+
+    if (params->opslimit_curr > opslimit_max) {
+        return -1;
+    }
+    hydro_internal_pwhash_base_chain(h_base, passwd, passwd_len, params->salt,
+                                     params->opslimit_base);
+    hydro_internal_pwhash_expand(proof, sizeof proof, h_base, "pwh_vrfy");
+    hydro_internal_pwhash_chain(proof, params->salt, "pwh_upgr", params->opslimit_base,
+                                params->opslimit_curr);
+    ok = hydro_internal_ct_equal(proof, params->proof, sizeof proof);
+    hydro_internal_wipe(proof, sizeof proof);
+    if (!hydro_internal_verdict(ok)) {
+        hydro_internal_wipe(h_base, HYDRO_INTERNAL_PWHASH_CHAINBYTES);
+        return -1;
+    }
+    return 0;
+}
+
 int
 hydro_pwhash_deterministic(uint8_t derived_key[HYDRO_KEYBYTES], const char *passwd,
                            size_t passwd_len, const char ctx[HYDRO_CONTEXTBYTES],
@@ -277,6 +331,35 @@ hydro_pwhash_create(uint8_t stored[HYDRO_PWHASH_STOREDBYTES],
     HYDRO_INTERNAL_WIPE_OBJECT(&params);
     hydro_internal_wipe(h_base, sizeof h_base);
     hydro_internal_wipe(random_mask, sizeof random_mask);
+
+    return ret;
+}
+
+int
+hydro_pwhash_verify_keyring(const uint8_t *stored, size_t stored_len, const char *passwd,
+                            size_t passwd_len, const uint8_t *master_keys, size_t master_key_count,
+                            uint64_t opslimit_max)
+{
+    hydro_internal_pwhash_params params;
+    uint8_t                      h_base[HYDRO_INTERNAL_PWHASH_CHAINBYTES];
+    int                          ret;
+
+    if (stored == NULL || (passwd == NULL && passwd_len > 0) || master_keys == NULL ||
+        !hydro_internal_count_ok(master_key_count, HYDRO_KEYBYTES) || opslimit_max < 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (stored_len != HYDRO_PWHASH_STOREDBYTES) {
+        return -1;
+    }
+    if (hydro_internal_pwhash_open(
+            &params, hydro_internal_in(stored, HYDRO_PWHASH_STOREDBYTES),
+            hydro_internal_in(master_keys, master_key_count * HYDRO_KEYBYTES),
+            master_key_count) != 0) {
+        return -1;
+    }
+    ret = hydro_internal_pwhash_check(h_base, &params, passwd, passwd_len, opslimit_max);
+    HYDRO_INTERNAL_WIPE_OBJECT(&params);
+    hydro_internal_wipe(h_base, sizeof h_base);
 
     return ret;
 }

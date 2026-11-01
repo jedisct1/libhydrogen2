@@ -288,3 +288,10 @@ hydro_internal_ct_equal(const uint8_t *a, const uint8_t *b, size_t len)
     }
     return (d - 1U) >> 31;
 }
+
+/* The result of a check is not a secret: everybody will see if it failed. */
+static inline bool
+hydro_internal_verdict(uint32_t ok)
+{
+    return ok == 1U;
+}
