@@ -1576,6 +1576,41 @@ test_kdf(void)
 }
 
 static void
+test_pwhash_deterministic(void)
+{
+    const uint8_t salt[HYDRO_PWHASH_SALTBYTES] = { 0 };
+    uint8_t       dk[HYDRO_KEYBYTES];
+    uint8_t       out[40];
+
+    memset(out, FILLER, sizeof out);
+    CHECK(hydro_pwhash_deterministic_bytes(out, 30, NULL, 0, ctx, key, salt, 5) == 0);
+    CHECK(is_filled(&out[30], FILLER, sizeof out - 30));
+    CHECK(hydro_pwhash_deterministic_bytes(NULL, 0, "pass", 4, ctx, key, salt, 5) == 0);
+
+    watch_output(dk, sizeof dk);
+    watch_output(out, sizeof out);
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_deterministic(NULL, "pass", 4, ctx, key, salt, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_deterministic(dk, NULL, 4, ctx, key, salt, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_deterministic(dk, "pass", 4, NULL, key, salt, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_deterministic(dk, "pass", 4, ctx, key, NULL, 5));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_deterministic(dk, "pass", 4, ctx, key, salt, 0));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_deterministic_bytes(NULL, 9, "pass", 4, ctx, key, salt, 5));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_deterministic_bytes(out, 9, NULL, 4, ctx, key, salt, 5));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_deterministic_bytes(out, 9, "pass", 4, NULL, key, salt, 5));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_deterministic_bytes(out, 9, "pass", 4, ctx, key, NULL, 5));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_deterministic_bytes(out, 9, "pass", 4, ctx, key, salt, 0));
+    expect_zeros(dk, sizeof dk);
+    CHECK_FAILS(hydro_pwhash_deterministic(dk, "pass", 4, ctx, bad_key, salt, 5));
+    expect_zeros(out, 9);
+    CHECK_FAILS(hydro_pwhash_deterministic_bytes(out, 9, "pass", 4, ctx, bad_key, salt, 5));
+}
+
+static void
 test_random(void)
 {
     uint8_t out[1000 + 1], out2[16];
@@ -2223,6 +2258,7 @@ static const test_case tests[] = {
     { "hash_updates", test_hash_updates },
     { "hash_misuse", test_hash_misuse },
     { "kdf", test_kdf },
+    { "pwhash_deterministic", test_pwhash_deterministic },
     { "random", test_random },
 #ifdef REPRODUCIBLE_DRBG
     { "drbg", test_drbg },
