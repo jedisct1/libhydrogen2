@@ -1,5 +1,5 @@
 /*
- * How the functions behave with good and bad arguments, and what they leave in memory.
+ * How the symmetric functions behave: errors, wiping, aliasing, replay windows, DRBG and encoding.
  *
  * What is tested depends on the HYDRO_* macros, that have to be the same as for the library.
  *
@@ -1713,6 +1713,59 @@ test_pwhash_create(void)
 }
 
 static void
+test_pwhash_misuse(void)
+{
+    const size_t      len      = HYDRO_PWHASH_STOREDBYTES;
+    const size_t      too_many = SIZE_MAX / HYDRO_KEYBYTES + 1;
+    hydro_pwhash_info info;
+    uint8_t           rec[HYDRO_PWHASH_STOREDBYTES + 1];
+    uint8_t           out[HYDRO_KEYBYTES];
+    size_t            i;
+
+    watch_output(rec, sizeof rec);
+    watch_output(out, sizeof out);
+    watch_output(&info, sizeof info);
+    for (i = len - 1; i <= len + 1; i += 2) {
+        set_context("stored_len=%zu", i);
+        CHECK_REFUSED(hydro_pwhash_verify(rec, i, "pass", 4, key, 20));
+        CHECK_REFUSED(hydro_pwhash_verify_keyring(rec, i, "pass", 4, key, 1, 20));
+        CHECK_REFUSED(hydro_pwhash_derive_static_key(out, rec, i, "pass", 4, ctx, key, 20));
+        CHECK_REFUSED(hydro_pwhash_reencrypt(rec, i, key, key));
+        CHECK_REFUSED(hydro_pwhash_upgrade(rec, i, key, 20));
+        CHECK_REFUSED(hydro_pwhash_inspect(&info, rec, i, key, 1, 20));
+    }
+    set_context("arguments, that are checked before the length");
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_verify_keyring(NULL, 1, "pass", 4, key, 1, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_verify_keyring(rec, 1, NULL, 4, key, 1, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_verify_keyring(rec, 1, "pass", 4, NULL, 1, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_verify_keyring(rec, 1, "pass", 4, key, 0, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_verify_keyring(rec, 1, "pass", 4, key, too_many, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_verify_keyring(rec, 1, "pass", 4, key, 1, 0));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_derive_static_key(NULL, rec, 1, "pass", 4, ctx, key, 20));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_derive_static_key(out, NULL, 1, "pass", 4, ctx, key, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_derive_static_key(out, rec, 1, NULL, 4, ctx, key, 20));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_derive_static_key(out, rec, 1, "pass", 4, NULL, key, 20));
+    CHECK_MISUSE(BAD_ARGUMENT,
+                 hydro_pwhash_derive_static_key(out, rec, 1, "pass", 4, ctx, NULL, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_derive_static_key(out, rec, 1, "pass", 4, ctx, key, 0));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_reencrypt(NULL, 1, key, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_reencrypt(rec, 1, NULL, key));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_reencrypt(rec, 1, key, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_upgrade(NULL, 1, key, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_upgrade(rec, 1, NULL, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_upgrade(rec, 1, key, 0));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_inspect(NULL, rec, 1, key, 1, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_inspect(&info, NULL, 1, key, 1, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_inspect(&info, rec, 1, NULL, 1, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_inspect(&info, rec, 1, key, 0, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_inspect(&info, rec, 1, key, too_many, 20));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_pwhash_inspect(&info, rec, 1, key, 1, 0));
+}
+
+static void
 test_pwhash_inspect(void)
 {
     const size_t      len = HYDRO_PWHASH_STOREDBYTES;
@@ -2432,6 +2485,7 @@ static const test_case tests[] = {
     { "pwhash_deterministic", test_pwhash_deterministic },
     { "pwhash_records", test_pwhash_records },
     { "pwhash_create", test_pwhash_create },
+    { "pwhash_misuse", test_pwhash_misuse },
     { "pwhash_inspect", test_pwhash_inspect },
     { "pwhash_updates", test_pwhash_updates },
     { "random", test_random },
