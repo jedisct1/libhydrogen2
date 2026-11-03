@@ -409,3 +409,50 @@ def hydro_session_admit_at(pending, c, msg_id, ad):
     require(pending.peer_found, "unknown peer")
     m = hydro_session_decrypt_at(pending.pair.rx, c, msg_id, ad)
     return pending.pair, m, pending.peer_index
+
+
+class Drbg:
+    """hydro_random_* in a -DHYDRO_NO_PLATFORM_TRNG build."""
+
+    def __init__(self, seed):
+        assert len(seed) >= 32
+        self.session = Session(seed[:32], bytes([SUITE_ID]) + b"hydrorng", True)
+        self.counter = 0
+        if len(seed) > 32:
+            hydro_session_absorb(self.session, seed[32:])
+        self.ratchet()
+
+    def inject_entropy(self, entropy):
+        if len(entropy) > 0:
+            hydro_session_absorb(self.session, entropy)
+            self.ratchet()
+
+    def ratchet(self):
+        hydro_session_ratchet(self.session)
+
+    def buf(self, n):
+        if n == 0:
+            return b""
+        hydro_session_absorb(self.session, le64(self.counter))
+        out = hydro_session_squeeze(self.session, n)
+        self.ratchet()
+        self.counter += 1
+        return out
+
+    def u32(self):
+        return int.from_bytes(self.buf(4), "little")
+
+    def uniform(self, upper_bound):
+        if upper_bound < 2:
+            return 0
+        min_threshold = (1 << 32) % upper_bound
+        while True:
+            r = self.u32()
+            if r >= min_threshold:
+                return r % upper_bound
+
+
+def hydro_random_buf_deterministic(out_len, seed):
+    assert len(seed) == 32
+    st = Session(seed, bytes([SUITE_ID]) + b"hydrdet_", True)
+    return hydro_session_squeeze(st, out_len)
