@@ -521,3 +521,145 @@ def hydro_random_buf_deterministic(out_len, seed):
     assert len(seed) == 32
     st = Session(seed, bytes([SUITE_ID]) + b"hydrdet_", True)
     return hydro_session_squeeze(st, out_len)
+
+
+PWHASH_CTX = b"hydro_pw"
+
+
+def pwhash_chain(c, salt, domain, start, end):
+    for i in range(start, end):
+        data = le64(i) + salt + domain + bytes(104) + c
+        c = struct.pack("<8Q", *keccak_p(struct.unpack("<25Q", data))[17:25])
+    return c
+
+
+def prf_k(key, label, out_len):
+    return flightdeck(key, label, TRAILER_EMPTY, out_len)
+
+
+def _pwhash_start(init_block, passwd):
+    deck = FlightDeck()
+    deck.duplex(init_block, TRAILER_EMPTY)
+    return deck.duplex(passwd, TRAILER_EMPTY, 64)
+
+
+def _pwhash_deterministic_chain(passwd, ctx, master_key, salt, opslimit):
+    require(opslimit >= 1, "opslimit")
+    if master_key is None:
+        mk_block = bytes(38)
+    else:
+        check_suite(master_key)
+        mk_block = b"\x01" + master_key
+    init_block = bytes([SUITE_ID]) + b"pwh_det_" + mk_block + check_ctx(ctx) + salt
+    return pwhash_chain(_pwhash_start(init_block, passwd), salt, b"pwh_detc", 0, opslimit)
+
+
+def hydro_pwhash_deterministic(passwd, ctx, master_key, salt, opslimit):
+    c = _pwhash_deterministic_chain(passwd, ctx, master_key, salt, opslimit)
+    secret = prf_k(c, b"pwh_dkey", 32)
+    return header(nonzero_key_id(prf_k(c, b"pwh_dkid", 4))) + secret
+
+
+def hydro_pwhash_deterministic_bytes(out_len, passwd, ctx, master_key, salt, opslimit):
+    c = _pwhash_deterministic_chain(passwd, ctx, master_key, salt, opslimit)
+    return prf_k(c, b"pwh_draw", out_len)
+
+
+PwhashParams = namedtuple("PwhashParams", "opslimit_base opslimit_curr salt proof wrapped")
+
+
+def _pwhash_base(passwd, salt, opslimit_base):
+    c = _pwhash_start(bytes([SUITE_ID]) + b"pwh_init" + salt, passwd)
+    return pwhash_chain(c, salt, b"pwh_base", 0, opslimit_base)
+
+
+def _pwhash_wrap(proof, mask):
+    return xor_bytes(mask, prf_k(proof, b"pwh_wrap", 32))
+
+
+def _pwhash_seal(rng, p, master_key):
+    params = bytes(3) + le64(p.opslimit_base) + le64(p.opslimit_curr)
+    params += p.salt + p.proof + p.wrapped
+    return hydro_secretbox_encrypt(rng, params, 0, PWHASH_CTX, master_key)
+
+
+def _pwhash_open(stored, master_key):
+    require(len(stored) == 160 + TAG_LEN, "stored length")
+    params = hydro_secretbox_decrypt(stored, 0, PWHASH_CTX, master_key)
+    base = int.from_bytes(params[3:11], "little")
+    curr = int.from_bytes(params[11:19], "little")
+    require(params[:3] == bytes(3) and 1 <= base <= curr, "malformed record")
+    return PwhashParams(base, curr, params[19:35], params[35:99], params[99:131])
+
+
+def _pwhash_static_key(h_base, random_mask, ctx):
+    final_root = xor_bytes(prf_k(h_base, b"pwh_skey", 32), random_mask)
+    secret = prf_k(final_root, b"pwh_ssec" + check_ctx(ctx), 32)
+    return header(nonzero_key_id(prf_k(final_root, b"pwh_skid" + ctx, 4))) + secret
+
+
+def hydro_pwhash_create(rng, passwd, ctx, master_key, opslimit):
+    require(opslimit >= 1, "opslimit")
+    check_suite(master_key)
+    salt = rng.buf(16)
+    random_mask = rng.buf(32)
+    h_base = _pwhash_base(passwd, salt, opslimit)
+    proof = prf_k(h_base, b"pwh_vrfy", 64)
+    wrapped = _pwhash_wrap(proof, random_mask)
+    stored = _pwhash_seal(
+        rng, PwhashParams(opslimit, opslimit, salt, proof, wrapped), master_key
+    )
+    return stored, None if ctx is None else _pwhash_static_key(h_base, random_mask, ctx)
+
+
+def hydro_pwhash_verify(stored, passwd, master_key, opslimit_max):
+    """Returns what hydro_pwhash_derive_static_key needs."""
+    require(opslimit_max >= 1, "opslimit_max")
+    p = _pwhash_open(stored, master_key)
+    require(p.opslimit_curr <= opslimit_max, "record above opslimit_max")
+    h_base = _pwhash_base(passwd, p.salt, p.opslimit_base)
+    proof = prf_k(h_base, b"pwh_vrfy", 64)
+    proof = pwhash_chain(proof, p.salt, b"pwh_upgr", p.opslimit_base, p.opslimit_curr)
+    require(proof == p.proof, "wrong password")
+    return p, h_base
+
+
+def hydro_pwhash_derive_static_key(stored, passwd, ctx, master_key, opslimit_max):
+    p, h_base = hydro_pwhash_verify(stored, passwd, master_key, opslimit_max)
+    return _pwhash_static_key(h_base, _pwhash_wrap(p.proof, p.wrapped), ctx)
+
+
+def hydro_pwhash_reencrypt(rng, stored, master_key, new_master_key):
+    p = _pwhash_open(stored, master_key)
+    return _pwhash_seal(rng, p, new_master_key)
+
+
+def hydro_pwhash_upgrade(rng, stored, master_key, opslimit_new):
+    require(opslimit_new >= 1, "opslimit_new")
+    p = _pwhash_open(stored, master_key)
+    require(p.opslimit_curr <= opslimit_new, "downgrade")
+    random_mask = _pwhash_wrap(p.proof, p.wrapped)
+    proof = pwhash_chain(p.proof, p.salt, b"pwh_upgr", p.opslimit_curr, opslimit_new)
+    p = PwhashParams(
+        p.opslimit_base, opslimit_new, p.salt, proof, _pwhash_wrap(proof, random_mask)
+    )
+    return _pwhash_seal(rng, p, master_key)
+
+
+PwhashInfo = namedtuple(
+    "PwhashInfo",
+    "opslimit_base opslimit_curr effective_opslimit master_key_index needs_rebase",
+)
+
+
+def hydro_pwhash_inspect(stored, master_keys, target_opslimit):
+    require(target_opslimit >= 1, "target_opslimit")
+
+    def attempt(index):
+        return index, _pwhash_open(stored, master_keys[index])
+
+    index, p = try_keys(range(len(master_keys)), attempt)
+    effective = max(p.opslimit_curr, target_opslimit)
+    return PwhashInfo(
+        p.opslimit_base, p.opslimit_curr, effective, index, p.opslimit_base < effective
+    )
