@@ -21,6 +21,16 @@ class HydroError(Exception):
     pass
 
 
+def require(condition, reason):
+    if not condition:
+        raise HydroError(reason)
+
+
+def xor_bytes(a, b):
+    assert len(a) == len(b)
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
 ROUND_CONSTANTS = (
     0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
     0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
@@ -72,6 +82,11 @@ CV_LEN = 64
 DUPLEX_EMPTY = 0b1
 DUPLEX_COUNTER = 0b10
 DUPLEX_CHAINING_VALUE = 0b100
+
+TRAILER_AD_ONLY = 0b100
+TRAILER_AD = 0b101
+TRAILER_TAG = 0b1101
+TRAILER_MESSAGE = 0b1110
 
 
 def append_bit(e, bit):
@@ -163,3 +178,30 @@ class FlightDeck:
 
 def flightdeck(key, data, trailer, out_len):
     return FlightDeck(key).duplex(data, trailer, out_len)
+
+
+def deck_bo_encrypt(deck, m, ad):
+    if len(m) == 0:
+        return deck.duplex(ad, TRAILER_AD_ONLY, TAG_LEN)
+    if len(ad) > 0:
+        deck.duplex(ad, TRAILER_AD)
+    keystream = FlightDeck.compact_clone(deck)
+    tag = deck.duplex(m, TRAILER_MESSAGE, TAG_LEN)
+    keystream.duplex(tag, TRAILER_TAG)
+    return xor_bytes(m, keystream.squeeze(len(m))) + tag
+
+
+def deck_bo_decrypt(deck, c, ad):
+    """`deck` changes even if the tag is wrong, so use a copy."""
+    require(len(c) >= TAG_LEN, "short frame")
+    c, tag = c[:-TAG_LEN], c[-TAG_LEN:]
+    if len(c) == 0:
+        require(deck.duplex(ad, TRAILER_AD_ONLY, TAG_LEN) == tag, "bad tag")
+        return b""
+    if len(ad) > 0:
+        deck.duplex(ad, TRAILER_AD)
+    keystream = FlightDeck.compact_clone(deck)
+    keystream.duplex(tag, TRAILER_TAG)
+    m = xor_bytes(c, keystream.squeeze(len(c)))
+    require(deck.duplex(m, TRAILER_MESSAGE, TAG_LEN) == tag, "bad tag")
+    return m
