@@ -66,9 +66,12 @@ def keccak_p(lanes, rounds=12):
 
 
 BLOCK_LEN = 128
+CHUNK_LEN = 8192
+CV_LEN = 64
 
 DUPLEX_EMPTY = 0b1
 DUPLEX_COUNTER = 0b10
+DUPLEX_CHAINING_VALUE = 0b100
 
 
 def append_bit(e, bit):
@@ -115,3 +118,48 @@ def absorb_blocks(duplex, data, d_final):
     for pos in range(0, last, BLOCK_LEN):
         duplex.absorb(data[pos:pos + BLOCK_LEN], DUPLEX_EMPTY)
     duplex.absorb(data[last:], d_final)
+
+
+class FlightDeck:
+    """An OverwriteDuplex that hashes long inputs as a tree of 8 KiB chunks."""
+
+    def __init__(self, key=b""):
+        self.core = OverwriteDuplex(key)
+        self.offset = None
+
+    @classmethod
+    def compact_clone(cls, other):
+        self = cls.__new__(cls)
+        self.core = OverwriteDuplex.from_inner(other.core.inner())
+        self.offset = None
+        return self
+
+    def duplex(self, data, trailer, out_len=0):
+        data = bytes(data)
+        d_final = append_bit(trailer, 1)
+        if len(data) <= CHUNK_LEN:
+            absorb_blocks(self.core, data, d_final)
+        else:
+            start_inner = self.core.inner()
+            for pos in range(0, CHUNK_LEN, BLOCK_LEN):
+                self.core.absorb(data[pos:pos + BLOCK_LEN], DUPLEX_EMPTY)
+            cvs = b""
+            for pos in range(CHUNK_LEN, len(data), CHUNK_LEN):
+                leaf = OverwriteDuplex.from_inner(start_inner)
+                absorb_blocks(leaf, data[pos:pos + CHUNK_LEN], DUPLEX_CHAINING_VALUE)
+                cvs += leaf.output_block(0)[:CV_LEN]
+            absorb_blocks(self.core, cvs, d_final)
+        self.offset = 0
+        return self.squeeze(out_len)
+
+    def squeeze(self, n):
+        out = b""
+        while len(out) < n:
+            index, skip = divmod(self.offset + len(out), BLOCK_LEN)
+            out += self.core.output_block(index)[skip:skip + n - len(out)]
+        self.offset += n
+        return out
+
+
+def flightdeck(key, data, trailer, out_len):
+    return FlightDeck(key).duplex(data, trailer, out_len)
