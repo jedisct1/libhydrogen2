@@ -16,6 +16,7 @@ from collections import namedtuple
 
 TAG_LEN = int(os.environ.get("HYDRO_TAGBYTES", "32"))
 SUITE_ID = {32: 0x01, 24: 0x02, 16: 0x03, 8: 0x04}[TAG_LEN]
+KEY_ID_ANONYMOUS = 0
 UINT64_MAX = (1 << 64) - 1
 
 ROLE_INITIATOR = 0
@@ -92,6 +93,7 @@ DUPLEX_EMPTY = 0b1
 DUPLEX_COUNTER = 0b10
 DUPLEX_CHAINING_VALUE = 0b100
 
+TRAILER_EMPTY = 0b1
 TRAILER_INIT = 0b10
 TRAILER_RATCHET = 0b11
 TRAILER_AD_ONLY = 0b100
@@ -274,6 +276,9 @@ MODE_AUTO_NONCE = 0x03
 MODE_EXPLICIT_NONCE = 0x04
 MODE_SPLIT_I2R = 0x05
 MODE_SPLIT_R2I = 0x06
+MODE_HASH_UNKEYED = 0x0A
+MODE_HASH_KEYED = 0x0B
+MODE_KDF = 0x0C
 
 
 class Session:
@@ -409,6 +414,40 @@ def hydro_session_admit_at(pending, c, msg_id, ad):
     require(pending.peer_found, "unknown peer")
     m = hydro_session_decrypt_at(pending.pair.rx, c, msg_id, ad)
     return pending.pair, m, pending.peer_index
+
+
+def hydro_hash_hash(data, ctx, key=None, out_len=32):
+    require(out_len >= 16, "out_len")
+    if key is None:
+        deck = FlightDeck()
+        deck.duplex(bytes([SUITE_ID, MODE_HASH_UNKEYED]) + check_ctx(ctx), TRAILER_INIT)
+    else:
+        check_suite(key)
+        deck = FlightDeck(key[5:])
+        deck.duplex(key[:5] + bytes([MODE_HASH_KEYED]) + check_ctx(ctx), TRAILER_INIT)
+    return deck.duplex(data, TRAILER_EMPTY, out_len)
+
+
+def _kdf_session(ctx, master_key):
+    check_suite(master_key)
+    block = master_key[:5] + bytes([MODE_KDF]) + check_ctx(ctx)
+    return Session(master_key[5:], block, True)
+
+
+def hydro_kdf_derive(subkey_id, ctx, master_key):
+    st = _kdf_session(ctx, master_key)
+    hydro_session_absorb(st, b"kdf_key_" + le64(subkey_id))
+    secret = hydro_session_squeeze(st, 32)
+    if hydro_header_key_id(master_key) == KEY_ID_ANONYMOUS:
+        return header(KEY_ID_ANONYMOUS) + secret
+    hydro_session_absorb(st, b"kdf_kid_")
+    return header(nonzero_key_id(hydro_session_squeeze(st, 4))) + secret
+
+
+def hydro_kdf_derive_bytes(out_len, subkey_id, ctx, master_key):
+    st = _kdf_session(ctx, master_key)
+    hydro_session_absorb(st, b"kdf_raw_" + le64(subkey_id))
+    return hydro_session_squeeze(st, out_len)
 
 
 class Drbg:
