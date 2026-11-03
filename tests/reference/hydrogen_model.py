@@ -276,6 +276,7 @@ MODE_AUTO_NONCE = 0x03
 MODE_EXPLICIT_NONCE = 0x04
 MODE_SPLIT_I2R = 0x05
 MODE_SPLIT_R2I = 0x06
+MODE_SECRETBOX = 0x09
 MODE_HASH_UNKEYED = 0x0A
 MODE_HASH_KEYED = 0x0B
 MODE_KDF = 0x0C
@@ -414,6 +415,31 @@ def hydro_session_admit_at(pending, c, msg_id, ad):
     require(pending.peer_found, "unknown peer")
     m = hydro_session_decrypt_at(pending.pair.rx, c, msg_id, ad)
     return pending.pair, m, pending.peer_index
+
+
+def _secretbox_deck(prefix, msg_id, ctx, key):
+    block = prefix[:5] + bytes([MODE_SECRETBOX]) + check_ctx(ctx) + prefix[5:29]
+    deck = FlightDeck(key[5:])
+    deck.duplex(block, TRAILER_INIT)
+    deck.duplex(le64(msg_id), TRAILER_AT)
+    return deck
+
+
+def hydro_secretbox_encrypt(rng, m, msg_id, ctx, key):
+    check_suite(key)
+    prefix = key[:5] + rng.buf(24)
+    return prefix + deck_bo_encrypt(_secretbox_deck(prefix, msg_id, ctx, key), m, b"")
+
+
+def hydro_secretbox_decrypt(c, msg_id, ctx, key):
+    require(len(c) >= 29 + TAG_LEN, "short box")
+    check_suite(key)
+    require(c[:5] == key[:5], "key header mismatch")
+    return deck_bo_decrypt(_secretbox_deck(c[:29], msg_id, ctx, key), c[29:], b"")
+
+
+def hydro_secretbox_decrypt_keyring(c, msg_id, ctx, keys):
+    return try_keys(keys, lambda key: hydro_secretbox_decrypt(c, msg_id, ctx, key))
 
 
 def hydro_hash_hash(data, ctx, key=None, out_len=32):
