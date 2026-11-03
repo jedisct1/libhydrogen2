@@ -9,12 +9,17 @@ Functions have the names of the C API.
 They return their outputs, raise HydroError instead of returning -1, and take a Drbg first if they need randomness.
 """
 
+import copy
 import os
 import struct
+from collections import namedtuple
 
 TAG_LEN = int(os.environ.get("HYDRO_TAGBYTES", "32"))
 SUITE_ID = {32: 0x01, 24: 0x02, 16: 0x03, 8: 0x04}[TAG_LEN]
 UINT64_MAX = (1 << 64) - 1
+
+ROLE_INITIATOR = 0
+ROLE_RESPONDER = 1
 
 
 class HydroError(Exception):
@@ -24,6 +29,10 @@ class HydroError(Exception):
 def require(condition, reason):
     if not condition:
         raise HydroError(reason)
+
+
+def le64(n):
+    return n.to_bytes(8, "little")
 
 
 def xor_bytes(a, b):
@@ -83,10 +92,15 @@ DUPLEX_EMPTY = 0b1
 DUPLEX_COUNTER = 0b10
 DUPLEX_CHAINING_VALUE = 0b100
 
+TRAILER_INIT = 0b10
+TRAILER_RATCHET = 0b11
 TRAILER_AD_ONLY = 0b100
 TRAILER_AD = 0b101
+TRAILER_AT = 0b110
+TRAILER_FINAL = 0b111
 TRAILER_TAG = 0b1101
 TRAILER_MESSAGE = 0b1110
+TRAILER_SPLIT = 0b1111
 
 
 def append_bit(e, bit):
@@ -205,3 +219,193 @@ def deck_bo_decrypt(deck, c, ad):
     m = xor_bytes(c, keystream.squeeze(len(c)))
     require(deck.duplex(m, TRAILER_MESSAGE, TAG_LEN) == tag, "bad tag")
     return m
+
+
+def header(key_id):
+    return bytes([SUITE_ID]) + key_id.to_bytes(4, "little")
+
+
+def hydro_header_key_id(hdr):
+    return int.from_bytes(hdr[1:5], "little")
+
+
+def nonzero_key_id(raw_id):
+    return int.from_bytes(raw_id, "little") or 1
+
+
+def check_ctx(ctx):
+    assert len(ctx) == 8
+    return bytes(ctx)
+
+
+def check_suite(key):
+    require(key[0] == SUITE_ID, "wrong suite_id")
+
+
+def try_keys(keys, attempt):
+    """Several keys can have the same key_id, so the first one that works is the right one."""
+    for key in keys:
+        try:
+            return attempt(key)
+        except HydroError:
+            pass
+    raise HydroError("no key works")
+
+
+def _expand_seed(seed, label, id_label, secret_len):
+    assert len(seed) == 32
+    deck = FlightDeck(seed)
+    secret = deck.duplex(bytes([SUITE_ID]) + label, TRAILER_INIT, secret_len)
+    raw_id = deck.duplex(id_label, TRAILER_AD_ONLY, 4)
+    return header(nonzero_key_id(raw_id)) + secret
+
+
+def hydro_keygen_deterministic(seed):
+    return _expand_seed(seed, b"sym_kgen", b"sym_kid_", 32)
+
+
+def hydro_keygen(rng):
+    return hydro_keygen_deterministic(rng.buf(32))
+
+
+MODE_DETERMINISTIC = 0x01
+MODE_KEY_ONLY = 0x02
+MODE_AUTO_NONCE = 0x03
+MODE_EXPLICIT_NONCE = 0x04
+MODE_SPLIT_I2R = 0x05
+MODE_SPLIT_R2I = 0x06
+
+
+class Session:
+    def __init__(self, key, init_block, is_keyed):
+        self.deck = FlightDeck(key)
+        self.deck.duplex(init_block, TRAILER_INIT)
+        self.is_keyed = is_keyed
+
+
+SessionPair = namedtuple("SessionPair", "tx rx binding")
+
+
+def hydro_session_init_deterministic(ctx):
+    return Session(b"", bytes([SUITE_ID, MODE_DETERMINISTIC]) + check_ctx(ctx), False)
+
+
+def hydro_session_init_key(ctx, key):
+    check_suite(key)
+    return Session(key[5:], key[:5] + bytes([MODE_KEY_ONLY]) + check_ctx(ctx), True)
+
+
+def _auto_nonce_session(ctx, key, nonce):
+    check_suite(key)
+    block = key[:5] + bytes([MODE_AUTO_NONCE]) + check_ctx(ctx) + nonce
+    return Session(key[5:], block, True)
+
+
+def hydro_session_init(rng, ctx, key):
+    nonce = rng.buf(24)
+    session = _auto_nonce_session(ctx, key, nonce)
+    return session, key[:5] + nonce + hydro_session_encrypt(session, b"", b"")
+
+
+def hydro_session_open(header_in, ctx, key):
+    require(len(header_in) == 29 + TAG_LEN, "header length")
+    require(header_in[:5] == key[:5], "key header mismatch")
+    session = _auto_nonce_session(ctx, key, header_in[5:29])
+    hydro_session_decrypt(session, header_in[29:], b"")
+    return session
+
+
+def hydro_session_open_keyring(header_in, ctx, keys):
+    return try_keys(keys, lambda key: hydro_session_open(header_in, ctx, key))
+
+
+def hydro_session_init_with_nonce(ctx, key, nonce):
+    check_suite(key)
+    session = Session(key[5:], key[:5] + bytes([MODE_EXPLICIT_NONCE]) + check_ctx(ctx), True)
+    session.deck.duplex(nonce, TRAILER_INIT)
+    return session
+
+
+def hydro_session_encrypt(session, m, ad):
+    require(session.is_keyed, "unkeyed session")
+    return deck_bo_encrypt(session.deck, m, ad)
+
+
+def hydro_session_decrypt(session, c, ad):
+    require(session.is_keyed, "unkeyed session")
+    candidate = copy.deepcopy(session.deck)
+    m = deck_bo_decrypt(candidate, c, ad)
+    session.deck = candidate
+    return m
+
+
+def _marked_deck(session, block, trailer):
+    require(session.is_keyed, "unkeyed session")
+    deck = FlightDeck.compact_clone(session.deck)
+    deck.duplex(block, trailer)
+    return deck
+
+
+def hydro_session_encrypt_final(session, m, ad):
+    c = deck_bo_encrypt(_marked_deck(session, b"", TRAILER_FINAL), m, ad)
+    session.deck = None
+    return c
+
+
+def hydro_session_decrypt_final(session, c, ad):
+    m = deck_bo_decrypt(_marked_deck(session, b"", TRAILER_FINAL), c, ad)
+    session.deck = None
+    return m
+
+
+def hydro_session_encrypt_at(session, m, msg_id, ad):
+    return deck_bo_encrypt(_marked_deck(session, le64(msg_id), TRAILER_AT), m, ad)
+
+
+def hydro_session_decrypt_at(session, c, msg_id, ad):
+    return deck_bo_decrypt(_marked_deck(session, le64(msg_id), TRAILER_AT), c, ad)
+
+
+def hydro_session_absorb(session, data):
+    """The first TAG_LEN bytes of output are the tag of an empty message, so they are never given out."""
+    session.deck.duplex(data, TRAILER_AD_ONLY, TAG_LEN)
+
+
+def hydro_session_squeeze(session, n):
+    return session.deck.squeeze(n)
+
+
+def hydro_session_ratchet(session):
+    k_next = session.deck.duplex(b"", TRAILER_RATCHET, 32)
+    session.deck = Session(k_next, b"", session.is_keyed).deck
+
+
+def hydro_session_split(session, role):
+    require(session.is_keyed, "unkeyed session")
+    require(role in (ROLE_INITIATOR, ROLE_RESPONDER), "role")
+    material = session.deck.duplex(b"", TRAILER_SPLIT, 96)
+    session.deck = None
+    i2r = Session(material[32:64], bytes([SUITE_ID, MODE_SPLIT_I2R]), True)
+    r2i = Session(material[64:], bytes([SUITE_ID, MODE_SPLIT_R2I]), True)
+    tx, rx = (i2r, r2i) if role == ROLE_INITIATOR else (r2i, i2r)
+    return SessionPair(tx, rx, material[:32])
+
+
+SessionPending = namedtuple("SessionPending", "pair peer_found peer_index")
+
+
+def hydro_session_split_pending(session, role):
+    """A peer_index of None is SIZE_MAX in C."""
+    return SessionPending(hydro_session_split(session, role), True, None)
+
+
+def hydro_session_admit(pending, c, ad):
+    require(pending.peer_found, "unknown peer")
+    m = hydro_session_decrypt(pending.pair.rx, c, ad)
+    return pending.pair, m, pending.peer_index
+
+
+def hydro_session_admit_at(pending, c, msg_id, ad):
+    require(pending.peer_found, "unknown peer")
+    m = hydro_session_decrypt_at(pending.pair.rx, c, msg_id, ad)
+    return pending.pair, m, pending.peer_index
