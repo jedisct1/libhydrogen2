@@ -1,5 +1,6 @@
 /*
  * How the symmetric functions behave: errors, wiping, aliasing, replay windows, DRBG and encoding.
+ * test_vectors.c checks the bytes they output.
  *
  * What is tested depends on the HYDRO_* macros, that have to be the same as for the library.
  *

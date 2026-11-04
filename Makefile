@@ -30,7 +30,7 @@ TESTHDR  = $(wildcard tests/*.h tests/vectors/*.h)
 # The tests seed the DRBG themselves, to get reproducible outputs.
 TESTDEFS = -DHYDRO_TEST_HOOKS -DHYDRO_NO_PLATFORM_TRNG
 
-TESTS    = $(APICONFIGS:%=$(BUILD)/test_api_%)
+TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
 .PHONY: all lib check clean FORCE
 all: lib
@@ -49,6 +49,9 @@ $(BUILD)/hydrogen.o: $(LIBSRC) | $(BUILD)
 
 $(BUILD)/libhydrogen.a: $(BUILD)/hydrogen.o
 	$(AR) rcs $@ $<
+
+$(BUILD)/test_vectors: tests/test_vectors.c $(LIBSRC) $(TESTHDR) | $(BUILD)
+	$(CC) $(ALL) $(TESTDEFS) hydrogen.c $< -o $@
 
 # What test_api.c can check depends on how the library is configured.
 APIHOOKS = -DHYDRO_TEST_HOOKS -DHYDRO_CUSTOM_ABORT -DHYDRO_CUSTOM_RANDOM_LOCK -DHYDRO_DEBUG_MISUSE
