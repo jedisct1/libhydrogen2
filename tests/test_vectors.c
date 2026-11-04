@@ -23,6 +23,8 @@
 
 void       hydro_internal_test_rng_reset(void);
 
+enum { DISJOINT, IN_PLACE, DETACHED };
+enum { ORDERED, INDEXED, FINAL };
 enum { WITHOUT_KEY, WITH_KEY };
 
 typedef struct scenario {
@@ -56,6 +58,15 @@ seed_drbg(const uint8_t seed[HYDRO_SEEDBYTES])
 }
 
 static bool
+has_digest(const uint8_t *in, size_t len, const uint8_t expected[32])
+{
+    uint8_t digest[32];
+
+    return hydro_hash_hash(digest, sizeof digest, in, len, "vectors_", NULL) == 0 &&
+           memcmp(digest, expected, sizeof digest) == 0;
+}
+
+static bool
 squeezes(hydro_session *session, const uint8_t *expected, size_t len)
 {
     uint8_t out[1024] = { 0 };
@@ -72,6 +83,17 @@ encrypts_to(hydro_session *session, size_t adlen, const uint8_t *c, size_t clen)
     return hydro_session_encrypt(session, out, sizeof out, pattern(mlen), mlen, adpat(adlen),
                                  adlen) == 0 &&
            memcmp(out, c, clen) == 0;
+}
+
+static bool
+decrypts(hydro_session *session, size_t adlen, const uint8_t *c, size_t clen)
+{
+    const size_t mlen    = clen - HYDRO_TAGBYTES;
+    uint8_t      m[1024] = { 0 };
+
+    return hydro_session_decrypt(session, mlen == 0 ? NULL : m, mlen, c, clen, adpat(adlen),
+                                 adlen) == 0 &&
+           memcmp(m, pattern_bytes, mlen) == 0;
 }
 
 static void
@@ -174,6 +196,182 @@ replay_session_explicit_nonce(void)
     }
 }
 
+/* The message is pattern(mlen), and the associated data is adpat(adlen). */
+typedef struct record {
+    uint64_t       msg_id;
+    size_t         mlen;
+    size_t         adlen;
+    const uint8_t *c; /* NULL if it's too long to be listed */
+    const uint8_t *digest;
+    const uint8_t *tag;
+} record;
+
+#define LISTED(SCENARIO, I) vec_##SCENARIO##_c##I, NULL, NULL
+#define HASHED(SCENARIO, I) NULL, vec_##SCENARIO##_c##I##_digest, vec_##SCENARIO##_c##I##_tag
+
+static bool
+is_record(const record *r, const uint8_t *c, size_t clen)
+{
+    if (r->c != NULL) {
+        return memcmp(c, r->c, clen) == 0;
+    }
+    return has_digest(c, clen, r->digest) &&
+           memcmp(&c[clen - HYDRO_TAGBYTES], r->tag, HYDRO_TAGBYTES) == 0;
+}
+
+static const uint8_t *
+place_message(uint8_t *c, size_t mlen)
+{
+    if (current->variant == DISJOINT) {
+        return pattern(mlen);
+    }
+    memcpy(c, pattern_bytes, mlen);
+
+    return c;
+}
+
+static const uint8_t *
+place_ciphertext(uint8_t *m, size_t mlen, const uint8_t *c, size_t clen)
+{
+    if (current->variant == DISJOINT) {
+        /* Messages all start the same way, so what a longer one left here would look right. */
+        memset(m, 0, mlen);
+        return c;
+    }
+    memcpy(m, c, clen);
+
+    return m;
+}
+
+static int
+encrypt_record(hydro_session *session, int order, uint8_t *c, const record *r)
+{
+    const size_t   clen = r->mlen + HYDRO_TAGBYTES;
+    const uint8_t *m   = place_message(c, r->mlen);
+    const uint8_t *ad  = adpat(r->adlen);
+    uint8_t       *tag = &c[r->mlen];
+
+    if (order == FINAL) {
+        return hydro_session_encrypt_final(session, c, clen, m, r->mlen, ad, r->adlen);
+    }
+    if (current->variant != DETACHED) {
+        return order == ORDERED
+                   ? hydro_session_encrypt(session, c, clen, m, r->mlen, ad, r->adlen)
+                   : hydro_session_encrypt_at(session, c, clen, m, r->mlen, r->msg_id, ad,
+                                              r->adlen);
+    }
+    return order == ORDERED
+               ? hydro_session_encrypt_detached(session, c, r->mlen, tag, ad, r->adlen)
+               : hydro_session_encrypt_detached_at(session, c, r->mlen, tag, r->msg_id, ad,
+                                                   r->adlen);
+}
+
+static int
+decrypt_record(hydro_session *session, int order, uint8_t *m, const uint8_t *c, const record *r)
+{
+    const size_t   clen = r->mlen + HYDRO_TAGBYTES;
+    const uint8_t *in   = place_ciphertext(m, r->mlen, c, clen);
+    const uint8_t *ad   = adpat(r->adlen);
+    const uint8_t *tag  = &in[r->mlen];
+
+    if (order == FINAL) {
+        return hydro_session_decrypt_final(session, m, r->mlen, in, clen, ad, r->adlen);
+    }
+    if (current->variant != DETACHED) {
+        return order == ORDERED
+                   ? hydro_session_decrypt(session, m, r->mlen, in, clen, ad, r->adlen)
+                   : hydro_session_decrypt_at(session, m, r->mlen, in, clen, r->msg_id, ad,
+                                              r->adlen);
+    }
+    return order == ORDERED
+               ? hydro_session_decrypt_detached(session, m, r->mlen, tag, ad, r->adlen)
+               : hydro_session_decrypt_detached_at(session, m, r->mlen, tag, r->msg_id, ad,
+                                                   r->adlen);
+}
+
+static void
+check_records(hydro_session *tx, hydro_session *rx, int order, const record *records, size_t count)
+{
+    static uint8_t c[MAX_INPUTBYTES + HYDRO_TAGBYTES];
+    static uint8_t m[MAX_INPUTBYTES + HYDRO_TAGBYTES];
+    const record  *r;
+    size_t         i;
+
+    for (i = 0; i < count; i++) {
+        r = &records[i];
+        CHECK_AT(encrypt_record(tx, order, c, r) == 0, i);
+        CHECK_AT(is_record(r, c, r->mlen + HYDRO_TAGBYTES), i);
+        CHECK_AT(decrypt_record(rx, order, m, c, r) == 0, i);
+        CHECK_AT(memcmp(m, pattern_bytes, r->mlen) == 0, i);
+    }
+}
+
+static void
+replay_session_ordered(void)
+{
+#define ORDERED_RECORD(I, OUTPUT)                                          \
+    { 0, VEC_SESSION_ORDERED_M##I##_LEN, VEC_SESSION_ORDERED_AD##I##_LEN,  \
+      OUTPUT(session_ordered, I) }
+    static const record records[] = {
+        ORDERED_RECORD(0, LISTED),  ORDERED_RECORD(1, LISTED),  ORDERED_RECORD(2, LISTED),
+        ORDERED_RECORD(3, LISTED),  ORDERED_RECORD(4, LISTED),  ORDERED_RECORD(5, LISTED),
+        ORDERED_RECORD(6, LISTED),  ORDERED_RECORD(7, HASHED),  ORDERED_RECORD(8, HASHED),
+        ORDERED_RECORD(9, HASHED),  ORDERED_RECORD(10, HASHED), ORDERED_RECORD(11, LISTED),
+        ORDERED_RECORD(12, LISTED), ORDERED_RECORD(13, LISTED),
+    };
+    hydro_session tx;
+    hydro_session rx;
+
+    CHECK(hydro_session_init_key(&tx, "ordered_", vec_session_ordered_key) == 0);
+    CHECK(hydro_session_init_key(&rx, "ordered_", vec_session_ordered_key) == 0);
+    check_records(&tx, &rx, ORDERED, records, COUNT(records));
+    CHECK(squeezes(&tx, VECTOR(session_ordered, exporter)));
+    CHECK(squeezes(&rx, VECTOR(session_ordered, exporter)));
+}
+
+static void
+replay_session_final(void)
+{
+#define FINAL_RECORD(I) \
+    { 0, VEC_SESSION_FINAL_M##I##_LEN, VEC_SESSION_FINAL_AD##I##_LEN, LISTED(session_final, I) }
+    static const record records[] = {
+        FINAL_RECORD(0), FINAL_RECORD(1), FINAL_RECORD(2), FINAL_RECORD(3), FINAL_RECORD(4),
+    };
+    hydro_session session;
+    hydro_session tx;
+    hydro_session rx;
+    size_t        i;
+
+    CHECK(hydro_session_init_key(&session, "final___", vec_session_final_key) == 0);
+    for (i = 0; i < COUNT(records); i++) {
+        tx = session;
+        rx = session;
+        check_records(&tx, &rx, FINAL, &records[i], 1);
+        if (i == 0) {
+            CHECK(encrypts_to(&session, 7, VECTOR(session_final, first)));
+        }
+    }
+}
+
+static void
+replay_session_indexed(void)
+{
+#define INDEXED_RECORD(I, OUTPUT)                                         \
+    { VEC_SESSION_INDEXED_MSG##I##_ID, VEC_SESSION_INDEXED_M##I##_LEN,    \
+      VEC_SESSION_INDEXED_AD##I##_LEN, OUTPUT(session_indexed, I) }
+    static const record records[] = {
+        INDEXED_RECORD(0, LISTED), INDEXED_RECORD(1, LISTED), INDEXED_RECORD(2, LISTED),
+        INDEXED_RECORD(3, HASHED), INDEXED_RECORD(4, LISTED), INDEXED_RECORD(5, LISTED),
+    };
+    static const record after = { 1, 5, 3, vec_session_indexed_after, NULL, NULL };
+    hydro_session       st;
+
+    CHECK(hydro_session_init_key(&st, "indexed_", vec_session_indexed_key) == 0);
+    check_records(&st, &st, INDEXED, records, COUNT(records));
+    CHECK(encrypts_to(&st, 0, VECTOR(session_indexed, ordered)));
+    check_records(&st, &st, INDEXED, &after, 1);
+}
+
 typedef struct output {
     size_t         len;
     const uint8_t *out;
@@ -227,6 +425,62 @@ replay_session_ratchet(void)
 }
 
 static void
+replay_session_split(void)
+{
+    hydro_session      st;
+    hydro_session_pair ini;
+    hydro_session_pair res;
+
+    CHECK(hydro_session_init_key(&st, "split___", vec_session_split_key) == 0);
+    CHECK(hydro_session_split(&st, &ini, HYDRO_ROLE_INITIATOR) == 0);
+    CHECK(hydro_session_init_key(&st, "split___", vec_session_split_key) == 0);
+    CHECK(hydro_session_split(&st, &res, HYDRO_ROLE_RESPONDER) == 0);
+    CHECK(memcmp(ini.binding, VECTOR(session_split, binding)) == 0);
+    CHECK(memcmp(res.binding, VECTOR(session_split, binding)) == 0);
+
+    CHECK(squeezes(&ini.tx, VECTOR(session_split, tx_out)));
+    CHECK(squeezes(&res.rx, VECTOR(session_split, tx_out)));
+    CHECK(squeezes(&ini.rx, VECTOR(session_split, rx_out)));
+    CHECK(squeezes(&res.tx, VECTOR(session_split, rx_out)));
+
+    CHECK(encrypts_to(&ini.tx, 3, VECTOR(session_split, i2r_0)));
+    CHECK(encrypts_to(&res.tx, 4, VECTOR(session_split, r2i_0)));
+    CHECK(encrypts_to(&ini.tx, 0, VECTOR(session_split, i2r_1)));
+    CHECK(encrypts_to(&res.tx, 0, VECTOR(session_split, r2i_1)));
+}
+
+static void
+replay_session_split_pending(void)
+{
+    hydro_session         st;
+    hydro_session_pending pending;
+    hydro_session_pair    res = { 0 };
+    hydro_replay_window   win;
+    uint64_t              bitmap[2];
+    uint8_t               c[12 + HYDRO_TAGBYTES];
+    uint8_t               m[11]      = { 0 };
+    size_t                peer_index = 0;
+
+    CHECK(hydro_session_init_key(&st, "split___", vec_session_split_pending_key) == 0);
+    CHECK(hydro_session_split_pending(&st, &pending, HYDRO_ROLE_RESPONDER) == 0);
+    if (current->variant == ORDERED) {
+        CHECK(hydro_session_admit(&pending, &res, &peer_index, m, sizeof m,
+                                  VECTOR(session_split_pending, i2r_0), adpat(3), 3) == 0);
+        CHECK(peer_index == SIZE_MAX);
+        CHECK(encrypts_to(&res.tx, 4, VECTOR(session_split_pending, r2i_0)));
+        CHECK(decrypts(&res.rx, 0, VECTOR(session_split_pending, i2r_1)));
+    } else {
+        CHECK(hydro_replay_init(&win, bitmap, COUNT(bitmap)) == 0);
+        CHECK(hydro_session_admit_at(&pending, &res, NULL, &win, m, sizeof m,
+                                     VECTOR(session_split_pending, i2r_at), 5, adpat(3), 3) == 0);
+        CHECK(hydro_session_encrypt_at(&res.tx, c, sizeof c, pattern(12), 12, 0, adpat(4), 4) == 0);
+        CHECK(memcmp(c, VECTOR(session_split_pending, r2i_at)) == 0);
+    }
+    CHECK(memcmp(m, pattern_bytes, sizeof m) == 0);
+    CHECK(memcmp(res.binding, VECTOR(session_split_pending, binding)) == 0);
+}
+
+static void
 replay_hash(void)
 {
 #define HASH_VECTORS(SCENARIO)                                                            \
@@ -272,8 +526,19 @@ static const scenario scenarios[] = {
     { "session_key_only", replay_session_key_only, 0 },
     { "session_auto_nonce", replay_session_auto_nonce, 0 },
     { "session_explicit_nonce", replay_session_explicit_nonce, 0 },
+    { "session_ordered", replay_session_ordered, DISJOINT },
+    { "session_ordered, in place", replay_session_ordered, IN_PLACE },
+    { "session_ordered, detached", replay_session_ordered, DETACHED },
+    { "session_final", replay_session_final, DISJOINT },
+    { "session_final, in place", replay_session_final, IN_PLACE },
+    { "session_indexed", replay_session_indexed, DISJOINT },
+    { "session_indexed, in place", replay_session_indexed, IN_PLACE },
+    { "session_indexed, detached", replay_session_indexed, DETACHED },
     { "session_absorb_squeeze", replay_session_absorb_squeeze, 0 },
     { "session_ratchet", replay_session_ratchet, 0 },
+    { "session_split", replay_session_split, 0 },
+    { "session_split_pending, ordered", replay_session_split_pending, ORDERED },
+    { "session_split_pending, indexed", replay_session_split_pending, INDEXED },
     { "hash_unkeyed", replay_hash, WITHOUT_KEY },
     { "hash_keyed", replay_hash, WITH_KEY },
 };

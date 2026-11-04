@@ -7,6 +7,7 @@ import struct
 import textwrap
 
 import hydrogen_model as h
+from hydrogen_model import ROLE_INITIATOR, ROLE_RESPONDER, UINT64_MAX
 
 DIGEST_CTX = b"vectors_"
 T = h.TAG_LEN
@@ -215,6 +216,88 @@ def session_explicit_nonce(s):
 
 
 @scenario
+def session_ordered(s):
+    records = (
+        (0, 0), (1, 0), (0, 1), (127, 1), (128, 127), (129, 128), (0, 129), (8192, 0),
+        (8193, 0), (24576, 129), (25000, 8192), (1, 8193), (0, 25000), (127, 24576),
+    )
+    s.say(f"""
+        hydro_session_init_key(&st, "ordered_", key)
+        For each record i, in order, on the same session:
+          hydro_session_encrypt(&st, c<i>, c<i>_len, pattern(m<i>_len), m<i>_len, adpat(ad<i>_len), ad<i>_len)
+        hydro_session_squeeze(&st, exporter, 48)
+        The detached call gives the same bytes: c<i> without its last {T} bytes, and the tag.
+        c<i>_tag is the last {T} bytes of c<i> when only its digest is listed.
+        A second session set up the same way decrypts every record, in order.
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x50)))
+    tx = h.hydro_session_init_key(b"ordered_", key)
+    rx = h.hydro_session_init_key(b"ordered_", key)
+    for i, (m_len, ad_len) in enumerate(records):
+        s.num("m%d_len" % i, m_len)
+        s.num("ad%d_len" % i, ad_len)
+        c = s.frame("c%d" % i, h.hydro_session_encrypt(tx, pattern(m_len), adpat(ad_len)))
+        assert rejected(h.hydro_session_decrypt, rx, flip(c, len(c) - 1), adpat(ad_len))
+        assert h.hydro_session_decrypt(rx, c, adpat(ad_len)) == pattern(m_len)
+    s.hex("exporter", h.hydro_session_squeeze(tx, 48))
+
+
+@scenario
+def session_final(s):
+    records = ((0, 0), (0, 0), (0, 7), (33, 0), (33, 7))
+    s.say(f"""
+        For each record i:
+          hydro_session_init_key(&st, "final___", key)
+          hydro_session_encrypt(&st, first, {33 + T}, pattern(33), 33, adpat(7), 7), except for record 0
+          hydro_session_encrypt_final(&st, c<i>, c<i>_len, pattern(m<i>_len), m<i>_len, adpat(ad<i>_len),
+                                      ad<i>_len)
+        Record 0 is an empty stream.
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x58)))
+    empty = h.hydro_session_init_key(b"final___", key)
+    started = copy.deepcopy(empty)
+    s.hex("first", h.hydro_session_encrypt(started, pattern(33), adpat(7)))
+    for i, (m_len, ad_len) in enumerate(records):
+        tx = copy.deepcopy(started if i > 0 else empty)
+        rx = copy.deepcopy(tx)
+        s.num("m%d_len" % i, m_len)
+        s.num("ad%d_len" % i, ad_len)
+        c = s.hex("c%d" % i, h.hydro_session_encrypt_final(tx, pattern(m_len), adpat(ad_len)))
+        assert rejected(h.hydro_session_decrypt, rx, c, adpat(ad_len))
+        assert h.hydro_session_decrypt_final(rx, c, adpat(ad_len)) == pattern(m_len)
+
+
+@scenario
+def session_indexed(s):
+    records = (
+        (0, 0, 0), (1, 5, 3), (1 << 32, 129, 0), (UINT64_MAX, 8193, 129), (UINT64_MAX, 0, 1),
+        (258, 128, 8193),
+    )
+    s.say(f"""
+        hydro_session_init_key(&st, "indexed_", key)
+        For each record i:
+          hydro_session_encrypt_at(&st, c<i>, c<i>_len, pattern(m<i>_len), m<i>_len, msg<i>_id,
+                                   adpat(ad<i>_len), ad<i>_len)
+        hydro_session_encrypt(&st, ordered, {3 + T}, pattern(3), 3, NULL, 0)
+        hydro_session_encrypt_at(&st, after, {5 + T}, pattern(5), 5, 1, adpat(3), 3)
+        The *_at calls never change st, so they can be in any order, and ordered is what a
+        new session would give. The ordered call does change it, so after differs from c1.
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x60)))
+    st = h.hydro_session_init_key(b"indexed_", key)
+    for i, (msg_id, m_len, ad_len) in enumerate(records):
+        s.num("msg%d_id" % i, msg_id)
+        s.num("m%d_len" % i, m_len)
+        s.num("ad%d_len" % i, ad_len)
+        c = h.hydro_session_encrypt_at(st, pattern(m_len), msg_id, adpat(ad_len))
+        s.frame("c%d" % i, c)
+        assert h.hydro_session_decrypt_at(st, c, msg_id, adpat(ad_len)) == pattern(m_len)
+        assert rejected(h.hydro_session_decrypt_at, st, c, msg_id ^ 1, adpat(ad_len))
+    s.hex("ordered", h.hydro_session_encrypt(st, pattern(3), b""))
+    s.hex("after", h.hydro_session_encrypt_at(st, pattern(5), 1, adpat(3)))
+
+
+@scenario
 def session_absorb_squeeze(s):
     splits = (1, 15, 111 - T, 1, 16, 128, 200, 300)
     s.say(f"""
@@ -256,6 +339,82 @@ def session_ratchet(s):
     h.hydro_session_ratchet(st)
     h.hydro_session_ratchet(st)
     s.hex("c2", h.hydro_session_encrypt(st, pattern(20), b""))
+
+
+@scenario
+def session_split(s):
+    s.say(f"""
+        hydro_session_init_key(&a, "split___", key)
+        hydro_session_init_key(&b, "split___", key)
+        hydro_session_split(&a, &ini, HYDRO_ROLE_INITIATOR)
+        hydro_session_split(&b, &res, HYDRO_ROLE_RESPONDER)
+        ini.binding and res.binding are both equal to binding.
+        hydro_session_squeeze(&ini.tx, tx_out, 32), and res.rx gives the same bytes.
+        hydro_session_squeeze(&ini.rx, rx_out, 32), and res.tx gives the same bytes.
+        hydro_session_encrypt(&ini.tx, i2r_0, {11 + T}, pattern(11), 11, adpat(3), 3)
+        hydro_session_encrypt(&res.tx, r2i_0, {12 + T}, pattern(12), 12, adpat(4), 4)
+        hydro_session_encrypt(&ini.tx, i2r_1, {T}, NULL, 0, NULL, 0)
+        hydro_session_encrypt(&res.tx, r2i_1, {T}, NULL, 0, NULL, 0)
+        The other side decrypts each frame.
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x80)))
+    ini = h.hydro_session_split(h.hydro_session_init_key(b"split___", key), ROLE_INITIATOR)
+    res = h.hydro_session_split(h.hydro_session_init_key(b"split___", key), ROLE_RESPONDER)
+    assert ini.binding == res.binding
+    s.hex("binding", ini.binding)
+    s.hex("tx_out", h.hydro_session_squeeze(ini.tx, 32))
+    s.hex("rx_out", h.hydro_session_squeeze(ini.rx, 32))
+    for name, tx, rx, m, ad in (
+        ("i2r_0", ini.tx, res.rx, pattern(11), adpat(3)),
+        ("r2i_0", res.tx, ini.rx, pattern(12), adpat(4)),
+        ("i2r_1", ini.tx, res.rx, b"", b""),
+        ("r2i_1", res.tx, ini.rx, b"", b""),
+    ):
+        c = s.hex(name, h.hydro_session_encrypt(tx, m, ad))
+        assert h.hydro_session_decrypt(rx, c, ad) == m
+
+
+@scenario
+def session_split_pending(s):
+    s.say(f"""
+        Same key and context as in session_split, with an admission on the Responder side.
+        Ordered traffic:
+          hydro_session_init_key(&b, "split___", key)
+          hydro_session_split_pending(&b, &pending, HYDRO_ROLE_RESPONDER)
+          hydro_session_admit(&pending, &res, &peer_index, m, 11, i2r_0, {11 + T}, adpat(3), 3)
+          m is pattern(11), peer_index is SIZE_MAX, and res.binding is binding.
+          hydro_session_encrypt(&res.tx, r2i_0, {12 + T}, pattern(12), 12, adpat(4), 4)
+          hydro_session_decrypt(&res.rx, NULL, 0, i2r_1, {T}, NULL, 0)
+        All of binding, i2r_0, i2r_1, and r2i_0 have the same values as in session_split.
+        Indexed traffic, from a new b and a new pending session:
+          hydro_replay_init(&win, bitmap, 2)
+          hydro_session_admit_at(&pending, &res, NULL, &win, m, 11, i2r_at, {11 + T}, 5, adpat(3), 3)
+          m is pattern(11), res.binding is binding, and the frame came from
+          hydro_session_encrypt_at(&ini.tx, i2r_at, {11 + T}, pattern(11), 11, 5, adpat(3), 3)
+          hydro_session_encrypt_at(&res.tx, r2i_at, {12 + T}, pattern(12), 12, 0, adpat(4), 4)
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x80)))
+
+    def setup():
+        ini = h.hydro_session_split(h.hydro_session_init_key(b"split___", key), ROLE_INITIATOR)
+        b = h.hydro_session_init_key(b"split___", key)
+        return ini, h.hydro_session_split_pending(b, ROLE_RESPONDER)
+
+    ini, pending = setup()
+    i2r_0 = s.hex("i2r_0", h.hydro_session_encrypt(ini.tx, pattern(11), adpat(3)))
+    assert rejected(h.hydro_session_admit, pending, flip(i2r_0, 0), adpat(3))
+    res, m, peer_index = h.hydro_session_admit(pending, i2r_0, adpat(3))
+    assert m == pattern(11) and peer_index is None and res.binding == ini.binding
+    s.hex("binding", res.binding)
+    s.hex("r2i_0", h.hydro_session_encrypt(res.tx, pattern(12), adpat(4)))
+    i2r_1 = s.hex("i2r_1", h.hydro_session_encrypt(ini.tx, b"", b""))
+    assert h.hydro_session_decrypt(res.rx, i2r_1, b"") == b""
+
+    ini, pending = setup()
+    i2r_at = s.hex("i2r_at", h.hydro_session_encrypt_at(ini.tx, pattern(11), 5, adpat(3)))
+    res, m, _ = h.hydro_session_admit_at(pending, i2r_at, 5, adpat(3))
+    assert m == pattern(11) and res.binding == ini.binding
+    s.hex("r2i_at", h.hydro_session_encrypt_at(res.tx, pattern(12), 0, adpat(4)))
 
 
 def _hash_scenario(s, key):

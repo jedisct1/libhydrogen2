@@ -90,6 +90,126 @@ c_24 = c306208684b935a3deb7125c1690703fe2b3960fa14800a2f3c82103792b0c1e34ba2dec0
 out_8193 = 0f34a3767a40f5de93ce7a24ae35f8ca5594f9cfe88b7bd2094406cfa533e714
 c_8193 = 61727ebc2ec1dfd0f3a9313f6b16ec1a3ef45aaa9ccef686ce0bea63fe5312f9af87ff0cff7343c589bd1005280f63d061a8fa37f0bc569fd6fd4ed273b4d230f1
 
+[session_ordered]
+# hydro_session_init_key(&st, "ordered_", key)
+# For each record i, in order, on the same session:
+#   hydro_session_encrypt(&st, c<i>, c<i>_len, pattern(m<i>_len), m<i>_len, adpat(ad<i>_len), ad<i>_len)
+# hydro_session_squeeze(&st, exporter, 48)
+# The detached call gives the same bytes: c<i> without its last 32 bytes, and the tag.
+# c<i>_tag is the last 32 bytes of c<i> when only its digest is listed.
+# A second session set up the same way decrypts every record, in order.
+key = 01ed706ef229df989eb4cd6e1c4260f63579eb43e597720e91498bc35b63a3cda9468e17a9
+m0_len = 0
+ad0_len = 0
+c0 = e75d7e1dc94cb997d55a66f9bee9458d70f3b90e141ccf468e8d4e49a2370681
+m1_len = 1
+ad1_len = 0
+c1 = 57b03911ac47289d989b61967cec5814af335721af859a6c8478c8092c8eca1016
+m2_len = 0
+ad2_len = 1
+c2 = 5aa44d3bf0fd95bd6ba50a396da66050b35d8c4f2c742c9c771a0c254b07e366
+m3_len = 127
+ad3_len = 1
+c3 = e8e68d46bc42f018432032af1d64f6b36b3cbb1d0d307594bafc91c32322c8e9f26f2aed371b5ba47136b6441d205e701acbe78a90025e08543b1fa1a4c74b73fee12338c478cda785c731a377d009fcd46fcf9feb5c0a8b42724966f82a32f3dddd6ca00d7be5f94ed2b2783e738817182d1b790b66b1fd90abac330fe9d58286e34cc6696fb99a45a0104aaa03fa875cd733e7fe495edbd89e8f931d551d
+m4_len = 128
+ad4_len = 127
+c4 = 95dfaba742ae7e78cea2f8d2a0dffc16986dd1504229b0f339643222efd6eec5a94be9e59d11fd9a22ed65773b90341b629db5b0fe77a1ae1d54e95572bcdc1f1aaec74c473c9368521dbcefc3b235fd4b492f2359bd0c306814c068be9c29763a5e76d848c324b1dea844b1c0652140e29174c2594ce8eee692ba0f29afaa8f2581252f324caa5f01f2b61d9f45a1e718f30f7a2119bfef9f652133094db8a8
+m5_len = 129
+ad5_len = 128
+c5 = 3e743628f7d01209e38cb0014d4a883453e8314dfc0aaf7cd83a173b19fa5c002655bb50be0cddb6eaa29e59dce1bb243d0ff671ec4f61ef256a26019d86152c9ca1725f99f5f1a950693870fa7aed289fe62b1d6cce1d994ffcce9df6e93da4e1048306617e5cd838f08b7945e1c989313353849efa5be6b2aec4943716522a27a0aea872fde4812ceddbe7b81faee38eee3d26018f59c1f5e1669b1477ed7b53
+m6_len = 0
+ad6_len = 129
+c6 = 7c0bbb96b66261dceeaba3048a948dc17a06751dc7430883a4bb0b4b6dffc225
+m7_len = 8192
+ad7_len = 0
+c7_digest = be2ce467ecf57f4a41860d6e1518cb5916652316d5226a386382706e6e36a34d
+c7_tag = 89933f10a7f82af21cc77d6fd72aa3a2a158e54c5e81fc809e46843241c8e718
+m8_len = 8193
+ad8_len = 0
+c8_digest = 3e434b22bfb0be1fe869fd114cee70e616dc902fd1720087ae95181bc920039c
+c8_tag = 35b3889d98a2b886f007e28f1a0fae4e9497591880217f410762493e75e12f0c
+m9_len = 24576
+ad9_len = 129
+c9_digest = f05d7cd33ea33bc54e1268b516bfdabc7ed6892565d466a6453934f0cc14e1b9
+c9_tag = e0adb66c626d1780b8c099e73ed06c2beb29183a95fcf601fba4f7193ecab338
+m10_len = 25000
+ad10_len = 8192
+c10_digest = 6c3cc4c1e1ede4d3d88ec7263ef062a25ef5cf99f980b5fe1b6224cdc4d6bfdf
+c10_tag = 1df41d9b234144d9c31d76ffb36eadb44a561423eb410d8d514fe8a9a5248602
+m11_len = 1
+ad11_len = 8193
+c11 = 2fa5bc0fd0457f0bbb42838a97da705ba10601f887cbc97ab7038436e39f199246
+m12_len = 0
+ad12_len = 25000
+c12 = 1e7408a028909520a3e29d2d984a6fe0cd739d8ec12bb15441ce475c2685eac4
+m13_len = 127
+ad13_len = 24576
+c13 = 3cf5fabb2750856f834b809a9b461e31d7bd00b903757aabdc1fd8e3eb6af0210d7adaaec7d56d641ccb72bd68c16e0c9294f83cac4f6db0d77b92036e864f445e85d60bc23204a9aae80ec0c9e278a6fa36369aa05c6ef9f27d1137b090c82e78e32e9526d19356782028f4ac20dc34fb59e4278eacc04ec5b0272e3cc781c6e59df0c9491545e4fcfefe94e1a9a90185051aeb2a19b46ba6e97393daceb0
+exporter = 5d40d7b76d3de6ff9277d2e87bd6cb5b8ac6b0ea6b40cf809961fc1010641f2de52ce734d6d58e805c4a28cc421060f1
+
+[session_final]
+# For each record i:
+#   hydro_session_init_key(&st, "final___", key)
+#   hydro_session_encrypt(&st, first, 65, pattern(33), 33, adpat(7), 7), except for record 0
+#   hydro_session_encrypt_final(&st, c<i>, c<i>_len, pattern(m<i>_len), m<i>_len, adpat(ad<i>_len),
+#                               ad<i>_len)
+# Record 0 is an empty stream.
+key = 0112fb86d90f47d215356330d76be2768219c8ec61d7c800f5ec474ff51c2f65a304c62b5f
+first = 6591284402284ad1d1496f7952e18b2b0511ca365ab2fdce341c7e24af609d3a6eec2b4a0a8472a6aa3b42bd5e8c94e288053d142e59d8b4eca178276da4efba0f
+m0_len = 0
+ad0_len = 0
+c0 = 5f7bc31de7b60b89f9b4936974355af35aaddf9400fe28a3e12917f173347f79
+m1_len = 0
+ad1_len = 0
+c1 = d1e88178c165d358325848704bef9a80f9c44a3f014998bc22312480f47d776d
+m2_len = 0
+ad2_len = 7
+c2 = 8dceb4f017df6f506b8817724dac7eca0ca87d485921ebed45835a367c7ee185
+m3_len = 33
+ad3_len = 0
+c3 = e5ba42457e996d9fbac6e9f43c4f2865e768935bfee96738f240dd60e67bfbc7e386815f1a3c00892f79f6bb31dc2b0b40532a878ac5b3f2ccc40130facfab21e7
+m4_len = 33
+ad4_len = 7
+c4 = 199b8fb5fd37b3c7be623fc7904b52845c6b82975d8dcce55f32a1ae2c5eef07616763f15c6ca5a3df4cf833331659d072e66fe3fe6e5f5f52b2452f607d00e2dd
+
+[session_indexed]
+# hydro_session_init_key(&st, "indexed_", key)
+# For each record i:
+#   hydro_session_encrypt_at(&st, c<i>, c<i>_len, pattern(m<i>_len), m<i>_len, msg<i>_id,
+#                            adpat(ad<i>_len), ad<i>_len)
+# hydro_session_encrypt(&st, ordered, 35, pattern(3), 3, NULL, 0)
+# hydro_session_encrypt_at(&st, after, 37, pattern(5), 5, 1, adpat(3), 3)
+# The *_at calls never change st, so they can be in any order, and ordered is what a
+# new session would give. The ordered call does change it, so after differs from c1.
+key = 01bb55a4485686ae1710f52347aba7f6953e63125d09d61a6ee4657ab78eb0cbbd23a6de7f
+msg0_id = 0
+m0_len = 0
+ad0_len = 0
+c0 = 52b7f4158be94e5643337f48a3959704fbad9fc12e9dccd4fb381dbd1f680ad7
+msg1_id = 1
+m1_len = 5
+ad1_len = 3
+c1 = d2981b1773e55879e17e892abc0603b52d22580cfd3140c887371952a1ca9120edd4a1f443
+msg2_id = 4294967296
+m2_len = 129
+ad2_len = 0
+c2 = 815c8d377697ac5506305e9a8364acc8c4ec630a52d53714b3b528fc38d2fee0e3f68edb12170f9f2f65483b0fc7fa899d0e1092e694fff8e551a887c46af4c9d9ebe416f869b40778c13a0651edccb39e0ce23efd0c4fff98eadf6a3e809014ac850005840cea502f6c8000da3c488cda81afa26128c48d71fb1269bf2c2f84a3b4c4f39c1702470652c2a3a8447d7f1e3f749e4201bc5a79de2835cd45f6eed0
+msg3_id = 18446744073709551615
+m3_len = 8193
+ad3_len = 129
+c3_digest = 77cb18f2ab188286b715dc7b0f4f0891b69d3efb22db8a2fd95e4de1b3445191
+c3_tag = a8b1e82cb6a388fc6c5c3a0a18a278d783b94bf0fc1ae2f1668190b5f188592b
+msg4_id = 18446744073709551615
+m4_len = 0
+ad4_len = 1
+c4 = 0a83ba6972413a82616add07bb3042dc72e01f09548d26a6a5ba98ab21519f71
+msg5_id = 258
+m5_len = 128
+ad5_len = 8193
+c5 = 7951e480e3377348fe0317a29a4f5a57fe01dfc6ebe62886ecb0a23d534afe01e72e034d853219e48ba99eb2e3963586a70dea54bee844db3904ee2346571f0312e0fa6577f9f8cc973b8df06978ad49a262d9ff3fc6db00256dee7befa9040fd04df587c1d722917dfb058ad49d3e78289e66055ebd6e546df7ff850e74f429637e73999436b297fda5113548eb3eb5d2442b3e33e5b9a93cc1741527336f55
+ordered = 2eac5321faf41349e7b164e147a8e381c5d5fc0ca9b1a799b480d34f136cbd60f5d160
+after = 95845a002195e7ec50dbe27182a8e6506bfb8728a70be5f4bf6219da6a01770ccb12b05c23
+
 [session_absorb_squeeze]
 # hydro_session_init_deterministic(&st, "absorb__")
 # For each n in 0, 1, 127, 128, 129, 8192, 8193, 25000, in order, on the same session:
@@ -121,6 +241,52 @@ c0 = 9783b4cbcb973aadeb60da3d757c637f5155a3c4778e709cdc5f5d7537c0d48ed2c1b42d8b8
 out = a62818aaa90f84ba29a294470eb929a9ef306476b6ca7ce9653da59c5cd3f6f6723b71172037a76f
 c1 = 3d37e1948e5b85656f911f01158b3395a5e33d0e9ac5f8591307d1ef4bba2b65ceadb836fbbe741f118a5cf98bcf1717ce7bc7c0
 c2 = c13bc75063e34ec45ba6fe7d7fcb23f813a9bf5969b1543b50d34e5b8a4c866051ec924eb701e29eefd2ae187444409e9ee3bcda
+
+[session_split]
+# hydro_session_init_key(&a, "split___", key)
+# hydro_session_init_key(&b, "split___", key)
+# hydro_session_split(&a, &ini, HYDRO_ROLE_INITIATOR)
+# hydro_session_split(&b, &res, HYDRO_ROLE_RESPONDER)
+# ini.binding and res.binding are both equal to binding.
+# hydro_session_squeeze(&ini.tx, tx_out, 32), and res.rx gives the same bytes.
+# hydro_session_squeeze(&ini.rx, rx_out, 32), and res.tx gives the same bytes.
+# hydro_session_encrypt(&ini.tx, i2r_0, 43, pattern(11), 11, adpat(3), 3)
+# hydro_session_encrypt(&res.tx, r2i_0, 44, pattern(12), 12, adpat(4), 4)
+# hydro_session_encrypt(&ini.tx, i2r_1, 32, NULL, 0, NULL, 0)
+# hydro_session_encrypt(&res.tx, r2i_1, 32, NULL, 0, NULL, 0)
+# The other side decrypts each frame.
+key = 0188ac0776ad351b6251d2c82c6e9844a6b5304606c26243da4de939ddeb0080eb2b8b6978
+binding = eb4ad47d5b4e37519e031a049d149cfb5d193c99feeca8e3eda8944d23dec3b5
+tx_out = 6a7757be6e2a96b6e72d3fd13e53dffed4f7b396a57166de5f2074517112319b
+rx_out = b3f321846cb412e548a042b5f7e7f373f5f469b0861444dcfd542c5cd0bc2703
+i2r_0 = 00d98ff6d3469e35797bc5e9e52cbd462eaf2b864a88ba8bcf846d1549598206aa3701801977dc1b7359ce
+r2i_0 = 934a6585e5b5f238217bb6fe6b964a83080a13ec0dc0bb17260f463053685221605055eb19c4cd5510568d67
+i2r_1 = f66dd6cddf7f6b8eb6ed594d5322ac19e46d5d6f2435a2cd34f16760cc1c77de
+r2i_1 = 991e1b087815c63b0d65eaf81a26afaab831b31f645eb34486557d5a446932a5
+
+[session_split_pending]
+# Same key and context as in session_split, with an admission on the Responder side.
+# Ordered traffic:
+#   hydro_session_init_key(&b, "split___", key)
+#   hydro_session_split_pending(&b, &pending, HYDRO_ROLE_RESPONDER)
+#   hydro_session_admit(&pending, &res, &peer_index, m, 11, i2r_0, 43, adpat(3), 3)
+#   m is pattern(11), peer_index is SIZE_MAX, and res.binding is binding.
+#   hydro_session_encrypt(&res.tx, r2i_0, 44, pattern(12), 12, adpat(4), 4)
+#   hydro_session_decrypt(&res.rx, NULL, 0, i2r_1, 32, NULL, 0)
+# All of binding, i2r_0, i2r_1, and r2i_0 have the same values as in session_split.
+# Indexed traffic, from a new b and a new pending session:
+#   hydro_replay_init(&win, bitmap, 2)
+#   hydro_session_admit_at(&pending, &res, NULL, &win, m, 11, i2r_at, 43, 5, adpat(3), 3)
+#   m is pattern(11), res.binding is binding, and the frame came from
+#   hydro_session_encrypt_at(&ini.tx, i2r_at, 43, pattern(11), 11, 5, adpat(3), 3)
+#   hydro_session_encrypt_at(&res.tx, r2i_at, 44, pattern(12), 12, 0, adpat(4), 4)
+key = 0188ac0776ad351b6251d2c82c6e9844a6b5304606c26243da4de939ddeb0080eb2b8b6978
+i2r_0 = 00d98ff6d3469e35797bc5e9e52cbd462eaf2b864a88ba8bcf846d1549598206aa3701801977dc1b7359ce
+binding = eb4ad47d5b4e37519e031a049d149cfb5d193c99feeca8e3eda8944d23dec3b5
+r2i_0 = 934a6585e5b5f238217bb6fe6b964a83080a13ec0dc0bb17260f463053685221605055eb19c4cd5510568d67
+i2r_1 = f66dd6cddf7f6b8eb6ed594d5322ac19e46d5d6f2435a2cd34f16760cc1c77de
+i2r_at = b4684c6af0252be93d85f0f712d6463b9bad0950954ed4c32d35b31c9103c979edf5b8c0e91fca07cb3275
+r2i_at = 7dbfc4c1a6ad7c36865b030dae5766f2de44baffeec605eee0d6e100610f859a2a8090cd6a91561be49b712a
 
 [hash_unkeyed]
 # For each n in 0, 1, 127, 128, 129, 8191, 8192, 8193, 16384, 16385, 24576, 24577, 25000, 73729:
