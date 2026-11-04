@@ -1,5 +1,6 @@
 """Writes tests/vectors/suiteNN.txt and suiteNN.h from the reference model, for the suite of HYDRO_TAGBYTES."""
 
+import copy
 import hashlib
 import pathlib
 import struct
@@ -48,8 +49,24 @@ def pattern(n):
     return bytes((i * 7 + (i >> 8)) & 0xFF for i in range(n))
 
 
+def adpat(n):
+    return bytes((i * 13 + 5 + (i >> 8)) & 0xFF for i in range(n))
+
+
 def seed32(first):
     return bytes((first + i) & 0xFF for i in range(32))
+
+
+def flip(data, index):
+    return data[:index] + bytes([data[index] ^ 1]) + data[index + 1:]
+
+
+def rejected(function, *args):
+    try:
+        function(*args)
+    except h.HydroError:
+        return True
+    return False
 
 
 class Scenario:
@@ -120,6 +137,125 @@ def keygen_random(s):
         hydro_keygen(key)
     """)
     s.hex("key", h.hydro_keygen(rng))
+
+
+@scenario
+def session_deterministic(s):
+    s.say("""
+        hydro_session_init_deterministic(&st, "det_sess")
+        hydro_session_squeeze(&st, out0, 200)
+        hydro_session_absorb(&st, pattern(10), 10)
+        hydro_session_squeeze(&st, out1, 40)
+        hydro_session_ratchet(&st)
+        hydro_session_squeeze(&st, out2, 40)
+        hydro_session_encrypt(&st, ...) must return -1: the session is not keyed.
+    """)
+    st = h.hydro_session_init_deterministic(b"det_sess")
+    s.hex("out0", h.hydro_session_squeeze(st, 200))
+    h.hydro_session_absorb(st, pattern(10))
+    s.hex("out1", h.hydro_session_squeeze(st, 40))
+    h.hydro_session_ratchet(st)
+    s.hex("out2", h.hydro_session_squeeze(st, 40))
+    assert rejected(h.hydro_session_encrypt, st, b"x", b"")
+
+
+@scenario
+def session_key_only(s):
+    s.say(f"""
+        hydro_session_init_key(&st, "key_only", key)
+        hydro_session_squeeze(&st, out0, 32)
+        hydro_session_encrypt(&st, c, {33 + T}, pattern(33), 33, adpat(7), 7)
+        hydro_session_squeeze(&st, out1, 32)
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x20)))
+    st = h.hydro_session_init_key(b"key_only", key)
+    s.hex("out0", h.hydro_session_squeeze(st, 32))
+    s.hex("c", h.hydro_session_encrypt(st, pattern(33), adpat(7)))
+    s.hex("out1", h.hydro_session_squeeze(st, 32))
+
+
+@scenario
+def session_auto_nonce(s):
+    rng = s.drbg(0x30)
+    s.say(f"""
+        hydro_session_init(&tx, header, "auto_non", key)
+        hydro_session_squeeze(&tx, out0, 32)
+        hydro_session_encrypt(&tx, c, {33 + T}, pattern(33), 33, adpat(7), 7)
+        hydro_session_open(&rx, header, {29 + T}, "auto_non", key), then rx decrypts c.
+        hydro_session_open_keyring(&rx, header, {29 + T}, "auto_non", other_key || key, 2) gives
+        the same session: other_key has the same key_id, but not the same secret.
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x31)))
+    other_key = s.hex("other_key", key[:5] + h.hydro_keygen_deterministic(seed32(0x32))[5:])
+    tx, hdr = h.hydro_session_init(rng, b"auto_non", key)
+    s.hex("header", hdr)
+    s.hex("out0", h.hydro_session_squeeze(tx, 32))
+    c = s.hex("c", h.hydro_session_encrypt(tx, pattern(33), adpat(7)))
+    for rx in (
+        h.hydro_session_open(hdr, b"auto_non", key),
+        h.hydro_session_open_keyring(hdr, b"auto_non", [other_key, key]),
+    ):
+        assert h.hydro_session_decrypt(rx, c, adpat(7)) == pattern(33)
+    assert rejected(h.hydro_session_open, flip(hdr, 28 + T), b"auto_non", key)
+
+
+@scenario
+def session_explicit_nonce(s):
+    s.say(f"""
+        For each n in 0, 8, 24, 8193:
+          hydro_session_init_with_nonce(&st, "with_non", key, pattern(n), n)
+          hydro_session_squeeze(&st, out_n, 32)
+          hydro_session_encrypt(&st, c_n, {33 + T}, pattern(33), 33, adpat(7), 7)
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x40)))
+    for n in (0, 8, 24, 8193):
+        st = h.hydro_session_init_with_nonce(b"with_non", key, pattern(n))
+        s.hex("out_%d" % n, h.hydro_session_squeeze(st, 32))
+        s.hex("c_%d" % n, h.hydro_session_encrypt(st, pattern(33), adpat(7)))
+
+
+@scenario
+def session_absorb_squeeze(s):
+    splits = (1, 15, 111 - T, 1, 16, 128, 200, 300)
+    s.say(f"""
+        hydro_session_init_deterministic(&st, "absorb__")
+        For each n in 0, 1, 127, 128, 129, 8192, 8193, 25000, in order, on the same session:
+          hydro_session_absorb(&st, pattern(n), n)
+          hydro_session_squeeze(&st, ...) once for each length in 1, 15, {111 - T}, 1, 16, 128, 200, 300
+          out_<n> is the concatenation of these outputs, {772 - T} bytes.
+        One {772 - T}-byte squeeze gives the same bytes. The splits reach the end of block 0, stop
+        inside a counter block, and cross several of them.
+    """)
+    st = h.hydro_session_init_deterministic(b"absorb__")
+    for n in (0, 1, 127, 128, 129, 8192, 8193, 25000):
+        h.hydro_session_absorb(st, pattern(n))
+        whole = h.hydro_session_squeeze(copy.deepcopy(st), sum(splits))
+        pieces = b"".join(h.hydro_session_squeeze(st, split) for split in splits)
+        assert whole == pieces
+        s.hex("out_%d" % n, pieces)
+
+
+@scenario
+def session_ratchet(s):
+    s.say(f"""
+        hydro_session_init_key(&st, "ratchet_", key)
+        hydro_session_encrypt(&st, c0, {20 + T}, pattern(20), 20, NULL, 0)
+        hydro_session_ratchet(&st)
+        hydro_session_squeeze(&st, out, 40)
+        hydro_session_encrypt(&st, c1, {20 + T}, pattern(20), 20, NULL, 0)
+        hydro_session_ratchet(&st)
+        hydro_session_ratchet(&st)
+        hydro_session_encrypt(&st, c2, {20 + T}, pattern(20), 20, NULL, 0)
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x70)))
+    st = h.hydro_session_init_key(b"ratchet_", key)
+    s.hex("c0", h.hydro_session_encrypt(st, pattern(20), b""))
+    h.hydro_session_ratchet(st)
+    s.hex("out", h.hydro_session_squeeze(st, 40))
+    s.hex("c1", h.hydro_session_encrypt(st, pattern(20), b""))
+    h.hydro_session_ratchet(st)
+    h.hydro_session_ratchet(st)
+    s.hex("c2", h.hydro_session_encrypt(st, pattern(20), b""))
 
 
 def _hash_scenario(s, key):
