@@ -481,6 +481,48 @@ replay_session_split_pending(void)
 }
 
 static void
+replay_secretbox(void)
+{
+#define BOX(I, OUTPUT) \
+    { VEC_SECRETBOX_MSG##I##_ID, VEC_SECRETBOX_M##I##_LEN, 0, OUTPUT(secretbox, I) }
+    static const record records[] = {
+        BOX(0, LISTED), BOX(1, LISTED), BOX(2, LISTED),
+        BOX(3, LISTED), BOX(4, LISTED), BOX(5, HASHED),
+    };
+    static uint8_t c[MAX_INPUTBYTES + HYDRO_SECRETBOX_HEADERBYTES];
+    static uint8_t m[MAX_INPUTBYTES + HYDRO_SECRETBOX_HEADERBYTES];
+    uint8_t        keys[2 * HYDRO_KEYBYTES];
+    const record  *r;
+    const uint8_t *in;
+    size_t         clen;
+    size_t         i;
+
+    seed_drbg(vec_secretbox_drbg_seed);
+    for (i = 0; i < COUNT(records); i++) {
+        r    = &records[i];
+        clen = r->mlen + HYDRO_SECRETBOX_HEADERBYTES;
+        in   = place_message(c, r->mlen);
+        CHECK_AT(hydro_secretbox_encrypt(c, sizeof c, in, r->mlen, r->msg_id, "secretbx",
+                                         vec_secretbox_key) == 0,
+                 i);
+        CHECK_AT(is_record(r, c, clen), i);
+        in = place_ciphertext(m, r->mlen, c, clen);
+        CHECK_AT(hydro_secretbox_decrypt(m, sizeof m, in, clen, r->msg_id, "secretbx",
+                                         vec_secretbox_key) ==
+                     0,
+                 i);
+        CHECK_AT(memcmp(m, pattern_bytes, r->mlen) == 0, i);
+    }
+
+    memcpy(keys, vec_secretbox_other_key, HYDRO_KEYBYTES);
+    memcpy(&keys[HYDRO_KEYBYTES], vec_secretbox_key, HYDRO_KEYBYTES);
+    in = place_ciphertext(m, VEC_SECRETBOX_M1_LEN, VECTOR(secretbox, c1));
+    CHECK(hydro_secretbox_decrypt_keyring(m, sizeof m, in, sizeof vec_secretbox_c1,
+                                          VEC_SECRETBOX_MSG1_ID, "secretbx", keys, 2) == 0);
+    CHECK(memcmp(m, pattern_bytes, VEC_SECRETBOX_M1_LEN) == 0);
+}
+
+static void
 replay_hash(void)
 {
 #define HASH_VECTORS(SCENARIO)                                                            \
@@ -519,6 +561,42 @@ replay_hash(void)
     }
 }
 
+static void
+replay_kdf(void)
+{
+#define KDF_VECTOR(I)                                                                      \
+    { VEC_KDF_SUBKEY##I##_ID, vec_kdf_subkey##I, vec_kdf_anon_subkey##I, vec_kdf_bytes##I, \
+      vec_kdf_anon_bytes##I }
+    static const struct {
+        uint64_t       subkey_id;
+        const uint8_t *subkey;
+        const uint8_t *anon_subkey;
+        const uint8_t *bytes;
+        const uint8_t *anon_bytes;
+    } vectors[] = {
+        KDF_VECTOR(0),
+        KDF_VECTOR(1),
+        KDF_VECTOR(2),
+    };
+    uint8_t  subkey[HYDRO_KEYBYTES];
+    uint8_t  bytes[200];
+    uint64_t id;
+    size_t   i;
+
+    for (i = 0; i < COUNT(vectors); i++) {
+        id = vectors[i].subkey_id;
+        CHECK_AT(hydro_kdf_derive(subkey, id, "kdf_test", vec_kdf_master_key) == 0, i);
+        CHECK_AT(memcmp(subkey, vectors[i].subkey, sizeof subkey) == 0, i);
+        CHECK_AT(hydro_kdf_derive(subkey, id, "kdf_test", vec_kdf_anon_master_key) == 0, i);
+        CHECK_AT(memcmp(subkey, vectors[i].anon_subkey, sizeof subkey) == 0, i);
+        CHECK_AT(hydro_kdf_derive_bytes(bytes, 200, id, "kdf_test", vec_kdf_master_key) == 0, i);
+        CHECK_AT(memcmp(bytes, vectors[i].bytes, 200) == 0, i);
+        CHECK_AT(hydro_kdf_derive_bytes(bytes, 16, id, "kdf_test", vec_kdf_anon_master_key) == 0,
+                 i);
+        CHECK_AT(memcmp(bytes, vectors[i].anon_bytes, 16) == 0, i);
+    }
+}
+
 static const scenario scenarios[] = {
     { "keygen_deterministic", replay_keygen_deterministic, 0 },
     { "keygen_random", replay_keygen_random, 0 },
@@ -539,8 +617,11 @@ static const scenario scenarios[] = {
     { "session_split", replay_session_split, 0 },
     { "session_split_pending, ordered", replay_session_split_pending, ORDERED },
     { "session_split_pending, indexed", replay_session_split_pending, INDEXED },
+    { "secretbox", replay_secretbox, DISJOINT },
+    { "secretbox, in place", replay_secretbox, IN_PLACE },
     { "hash_unkeyed", replay_hash, WITHOUT_KEY },
     { "hash_keyed", replay_hash, WITH_KEY },
+    { "kdf", replay_kdf, 0 },
 };
 
 static void

@@ -417,6 +417,29 @@ def session_split_pending(s):
     s.hex("r2i_at", h.hydro_session_encrypt_at(res.tx, pattern(12), 0, adpat(4)))
 
 
+@scenario
+def secretbox(s):
+    rng = s.drbg(0x90)
+    s.say("""
+        For each box i, in order:
+          hydro_secretbox_encrypt(c<i>, c<i>_len, pattern(m<i>_len), m<i>_len, msg<i>_id, "secretbx", key)
+        hydro_secretbox_decrypt_keyring(m, m1_len, c1, c1_len, msg1_id, "secretbx", other_key || key, 2)
+        succeeds: other_key has the same key_id, but not the same secret.
+    """)
+    key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x91)))
+    other_key = s.hex("other_key", key[:5] + h.hydro_keygen_deterministic(seed32(0x92))[5:])
+    boxes = ((0, 0), (1, 1), (37, 1 << 40), (128, 2), (129, UINT64_MAX), (8193, 3))
+    for i, (m_len, msg_id) in enumerate(boxes):
+        s.num("m%d_len" % i, m_len)
+        s.num("msg%d_id" % i, msg_id)
+        c = h.hydro_secretbox_encrypt(rng, pattern(m_len), msg_id, b"secretbx", key)
+        s.frame("c%d" % i, c)
+        for keys in ([key], [other_key, key]):
+            opened = h.hydro_secretbox_decrypt_keyring(c, msg_id, b"secretbx", keys)
+            assert opened == pattern(m_len)
+        assert rejected(h.hydro_secretbox_decrypt, c, msg_id ^ 1, b"secretbx", key)
+
+
 def _hash_scenario(s, key):
     lengths = (0, 1, 127, 128, 129, 8191, 8192, 8193, 16384, 16385, 24576, 24577, 25000, 73729)
     s.say("""
@@ -438,6 +461,26 @@ def hash_unkeyed(s):
 @scenario
 def hash_keyed(s):
     _hash_scenario(s, s.hex("key", h.hydro_keygen_deterministic(seed32(0xA0))))
+
+
+@scenario
+def kdf(s):
+    s.say("""
+        For each i in 0, 1, 2, with subkey<i>_id:
+          hydro_kdf_derive(subkey<i>, subkey<i>_id, "kdf_test", master_key)
+          hydro_kdf_derive(anon_subkey<i>, subkey<i>_id, "kdf_test", anon_master_key)
+          hydro_kdf_derive_bytes(bytes<i>, 200, subkey<i>_id, "kdf_test", master_key)
+          hydro_kdf_derive_bytes(anon_bytes<i>, 16, subkey<i>_id, "kdf_test", anon_master_key)
+        anon_master_key is master_key with key_id 0, and its subkeys keep key_id 0.
+    """)
+    master_key = s.hex("master_key", h.hydro_keygen_deterministic(seed32(0xB0)))
+    anon = s.hex("anon_master_key", h.header(0) + master_key[5:])
+    for i, subkey_id in enumerate((0, 1, UINT64_MAX)):
+        s.num("subkey%d_id" % i, subkey_id)
+        s.hex("subkey%d" % i, h.hydro_kdf_derive(subkey_id, b"kdf_test", master_key))
+        s.hex("anon_subkey%d" % i, h.hydro_kdf_derive(subkey_id, b"kdf_test", anon))
+        s.hex("bytes%d" % i, h.hydro_kdf_derive_bytes(200, subkey_id, b"kdf_test", master_key))
+        s.hex("anon_bytes%d" % i, h.hydro_kdf_derive_bytes(16, subkey_id, b"kdf_test", anon))
 
 
 def check_permutation():
