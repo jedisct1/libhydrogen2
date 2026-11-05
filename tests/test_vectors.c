@@ -706,6 +706,77 @@ replay_pwhash_upgrade_reencrypt(void)
     CHECK(memcmp(next_draw, VECTOR(pwhash_upgrade_reencrypt, next_draw)) == 0);
 }
 
+static void
+replay_random_sequence(void)
+{
+    static const uint64_t dice[] = {
+        VEC_RANDOM_SEQUENCE_DICE0_U32,
+        VEC_RANDOM_SEQUENCE_DICE1_U32,
+        VEC_RANDOM_SEQUENCE_DICE2_U32,
+        VEC_RANDOM_SEQUENCE_DICE3_U32,
+    };
+    static const uint64_t big[] = {
+        VEC_RANDOM_SEQUENCE_BIG0_U32, VEC_RANDOM_SEQUENCE_BIG1_U32, VEC_RANDOM_SEQUENCE_BIG2_U32,
+        VEC_RANDOM_SEQUENCE_BIG3_U32, VEC_RANDOM_SEQUENCE_BIG4_U32, VEC_RANDOM_SEQUENCE_BIG5_U32,
+        VEC_RANDOM_SEQUENCE_BIG6_U32, VEC_RANDOM_SEQUENCE_BIG7_U32,
+    };
+    uint8_t buf[9000];
+    size_t  i;
+
+    seed_drbg(vec_random_sequence_drbg_seed);
+    hydro_random_buf(buf, 16);
+    CHECK(memcmp(buf, VECTOR(random_sequence, buf0)) == 0);
+    CHECK(hydro_random_u32() == VEC_RANDOM_SEQUENCE_FIRST_U32);
+    CHECK(hydro_random_uniform(1) == 0);
+    hydro_random_buf(NULL, 0);
+    for (i = 0; i < COUNT(dice); i++) {
+        CHECK_AT(hydro_random_uniform(6) == dice[i], i);
+    }
+    for (i = 0; i < COUNT(big); i++) {
+        CHECK_AT(hydro_random_uniform((uint32_t) VEC_RANDOM_SEQUENCE_BIG_BOUND) == big[i], i);
+    }
+    hydro_random_buf(buf, 300);
+    CHECK(memcmp(buf, VECTOR(random_sequence, buf1)) == 0);
+    hydro_random_ratchet();
+    hydro_random_buf(buf, 32);
+    CHECK(memcmp(buf, VECTOR(random_sequence, buf2)) == 0);
+    hydro_random_inject_entropy(pattern(5), 5);
+    hydro_random_buf(buf, 32);
+    CHECK(memcmp(buf, VECTOR(random_sequence, buf3)) == 0);
+    hydro_random_inject_entropy(NULL, 0);
+    hydro_random_inject_entropy(pattern(40), 40);
+    hydro_random_buf(buf, 32);
+    CHECK(memcmp(buf, VECTOR(random_sequence, buf4)) == 0);
+    hydro_random_buf(buf, 9000);
+    CHECK(has_digest(buf, 9000, vec_random_sequence_buf5_digest));
+    CHECK(hydro_random_u32() == VEC_RANDOM_SEQUENCE_LAST_U32);
+}
+
+static void
+replay_random_long_first_seed(void)
+{
+    uint8_t out[32];
+
+    hydro_random_inject_entropy(VECTOR(random_long_first_seed, entropy));
+    hydro_random_buf(out, sizeof out);
+    CHECK(memcmp(out, VECTOR(random_long_first_seed, out)) == 0);
+}
+
+static void
+replay_random_deterministic(void)
+{
+    static const size_t lens[]    = { 0, 1, 32, 128, 129, 300 };
+    uint8_t             out[9000] = { 0 };
+    size_t              i;
+
+    for (i = 0; i < COUNT(lens); i++) {
+        hydro_random_buf_deterministic(out, lens[i], vec_random_deterministic_seed);
+        CHECK_AT(memcmp(out, vec_random_deterministic_out, lens[i]) == 0, lens[i]);
+    }
+    hydro_random_buf_deterministic(out, 9000, vec_random_deterministic_seed);
+    CHECK(has_digest(out, 9000, vec_random_deterministic_long_out_digest));
+}
+
 static const scenario scenarios[] = {
     { "keygen_deterministic", replay_keygen_deterministic, 0 },
     { "keygen_random", replay_keygen_random, 0 },
@@ -734,6 +805,9 @@ static const scenario scenarios[] = {
     { "pwhash_deterministic", replay_pwhash_deterministic, 0 },
     { "pwhash_create", replay_pwhash_create, 0 },
     { "pwhash_upgrade_reencrypt", replay_pwhash_upgrade_reencrypt, 0 },
+    { "random_sequence", replay_random_sequence, 0 },
+    { "random_long_first_seed", replay_random_long_first_seed, 0 },
+    { "random_deterministic", replay_random_deterministic, 0 },
 };
 
 static void

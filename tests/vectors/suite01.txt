@@ -22,7 +22,8 @@
 # hydro_random_inject_entropy(drbg_seed, 32).
 # No public call returns a seeded DRBG to that state, so run each of these scenarios in
 # its own process, or in a child forked from a parent.
-# Scenarios without drbg_seed leave the DRBG alone.
+# Scenarios without drbg_seed leave the DRBG alone, except random_long_first_seed, which
+# explains how it seeds it.
 
 [keygen_deterministic]
 # hydro_keygen_deterministic(key_a, seed_a)
@@ -457,3 +458,60 @@ effective_opslimit = 12
 master_key_index = 1
 needs_rebase_flag = 1
 next_draw = 84668579fe676b070d9a3d156021ab7c
+
+[random_sequence]
+# hydro_random_inject_entropy(drbg_seed, 32)
+# hydro_random_buf(buf0, 16)
+# first_u32 = hydro_random_u32()
+# hydro_random_uniform(1) returns 0, and hydro_random_buf(NULL, 0) does nothing: neither
+# of them draws.
+# dice0_u32 .. dice3_u32 = four calls to hydro_random_uniform(6)
+# big0_u32 .. big7_u32 = eight calls to hydro_random_uniform(big_bound)
+# About half of the 4-byte draws are rejected with this bound, which exercises the loop.
+# hydro_random_buf(buf1, 300)
+# hydro_random_ratchet()
+# hydro_random_buf(buf2, 32)
+# hydro_random_inject_entropy(pattern(5), 5)
+# hydro_random_buf(buf3, 32)
+# hydro_random_inject_entropy(NULL, 0) does nothing.
+# hydro_random_inject_entropy(pattern(40), 40)
+# hydro_random_buf(buf4, 32)
+# hydro_random_buf(buf5, 9000)
+# last_u32 = hydro_random_u32()
+drbg_seed = d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef
+buf0 = 5d0db2b82a4be92aabd518bc0d06a757
+first_u32 = 3461640084
+dice0_u32 = 1
+dice1_u32 = 0
+dice2_u32 = 4
+dice3_u32 = 0
+big_bound = 2147483649
+big0_u32 = 1387606799
+big1_u32 = 2119656461
+big2_u32 = 1903687987
+big3_u32 = 50032305
+big4_u32 = 1363812815
+big5_u32 = 1144988236
+big6_u32 = 1780551504
+big7_u32 = 659742974
+buf1 = 2856be7e8cdc2fa4fa768293f8cb86e75ad529d3b11729b6b1989df20fb9a9b258a4831000f8a5f961ebcce20282e997923f8834fb557e87044f14a3cf676ed61db1a16d2f5af59e36b12f141da279d97045c231f015b1a42991071d1082261561a04181a6c678cbadf6b53710b2afb82e39b7ba48df9d621c1b6b815f0790f9137abccbc915f74fcfbbd6783a7d850ee2aef9c975873a972f5bb0fd717764f8bea897583cc54dde8ffa41c3f0b0154fd874166dcf933a78be2e58f0ff8d2cb48b63d5d766a0b41c36604338e8c75e432580a120b6ad6bcaa4972cecca0e334baeea0d038fa3e1463eab00d51a3b7449c59287c3794f8d5924185046ba6fa423b853af64088f351ebeb90df3973c7ad09a27c41a743dca3bf29a0e5f210985f906a0184ee333545b99de9303
+buf2 = 0d6e96fc3acb336e831617389d40821fd952f0b81af77bcdfab6be29fca889e3
+buf3 = d8c9f2efb912486e6327e063a01c76ba2637343c72a3cc5d3638785de50f2639
+buf4 = 2036e4da214ebf35e15d59d5eb6e3525fd52784b9dd9720968990e1197503be1
+buf5_digest = a666e2f6353e22812ddbd41c9a226e47fa28df4a1b55bdc8a75aed2f5961a6e9
+last_u32 = 2069386533
+
+[random_long_first_seed]
+# In a process where the DRBG was never seeded (this scenario has no drbg_seed):
+# hydro_random_inject_entropy(entropy, 48)
+# hydro_random_buf(out, 32)
+entropy = d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff000070e151c232a31383f464d545b6269
+out = f6c5c4bdb60da4b96684dd038714e1067a8c474cd742ea39d4509cc7e7001442
+
+[random_deterministic]
+# hydro_random_buf_deterministic(out, 300, seed)
+# hydro_random_buf_deterministic(long_out, 9000, seed)
+# Shorter outputs are prefixes of longer ones.
+seed = d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1
+out = 7349d88d1bfed052b0271dec2147a1a65b2c718ab29d4abe9355670f1cfc3ec342e7de3f1e5d1ba0f1843c934442f6aa6f215dd7917cefec30391eb6de5ce0e1627c9505bea737d4f9703ab9a55dc2e55d41f27d7f57cc808447911ae25135634671e1cc7de7b44b04fdd7e652de6248a8e5240dacd321f94b41aff52cd85590d4f864df68fd7ccd442479db59cad257b594a21f6fb87a10a9875a320376b700c5f306177e20ab2e4ab65edcf147e530612a855344a46a6d1588e8e8a594ca8e5d175b13099e80bc496683c705e93e4e50b5217312c631c6009956f7bff186f8cca33853266ee7a39b5006e418fe18a5fe1e06f6f2c12bfc9018fa68d4dda806e46b6402dd532302bb6c682128abab197be334a74f82cbbdeadf31627a528b77412d07624b59e19dbb90c848
+long_out_digest = 7397c89bb81c543abd21a863527062b2b05f649b28ce760335c8dd17cc991d53

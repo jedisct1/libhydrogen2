@@ -42,7 +42,8 @@ built with -DHYDRO_NO_PLATFORM_TRNG, and that its first call is
 hydro_random_inject_entropy(drbg_seed, 32).
 No public call returns a seeded DRBG to that state, so run each of these scenarios in
 its own process, or in a child forked from a parent.
-Scenarios without drbg_seed leave the DRBG alone.
+Scenarios without drbg_seed leave the DRBG alone, except random_long_first_seed, which
+explains how it seeds it.
 """ % (h.SUITE_ID, T, ", ".join(INTEGER_SUFFIXES[:-1]) + ", or " + INTEGER_SUFFIXES[-1], MAX_INLINE_BYTES)
 
 
@@ -575,6 +576,73 @@ def pwhash_upgrade_reencrypt(s):
     s.num("master_key_index", info.master_key_index)
     s.num("needs_rebase_flag", info.needs_rebase)
     s.hex("next_draw", rng.buf(16))
+
+
+@scenario
+def random_sequence(s):
+    rng = s.drbg(0xD0)
+    s.say("""
+        hydro_random_buf(buf0, 16)
+        first_u32 = hydro_random_u32()
+        hydro_random_uniform(1) returns 0, and hydro_random_buf(NULL, 0) does nothing: neither
+        of them draws.
+        dice0_u32 .. dice3_u32 = four calls to hydro_random_uniform(6)
+        big0_u32 .. big7_u32 = eight calls to hydro_random_uniform(big_bound)
+        About half of the 4-byte draws are rejected with this bound, which exercises the loop.
+        hydro_random_buf(buf1, 300)
+        hydro_random_ratchet()
+        hydro_random_buf(buf2, 32)
+        hydro_random_inject_entropy(pattern(5), 5)
+        hydro_random_buf(buf3, 32)
+        hydro_random_inject_entropy(NULL, 0) does nothing.
+        hydro_random_inject_entropy(pattern(40), 40)
+        hydro_random_buf(buf4, 32)
+        hydro_random_buf(buf5, 9000)
+        last_u32 = hydro_random_u32()
+    """)
+    s.hex("buf0", rng.buf(16))
+    s.num("first_u32", rng.u32())
+    assert rng.uniform(1) == 0 and rng.buf(0) == b""
+    for i in range(4):
+        s.num("dice%d_u32" % i, rng.uniform(6))
+    s.num("big_bound", (1 << 31) + 1)
+    draws = rng.counter
+    for i in range(8):
+        s.num("big%d_u32" % i, rng.uniform((1 << 31) + 1))
+    assert rng.counter > draws + 8
+    s.hex("buf1", rng.buf(300))
+    rng.ratchet()
+    s.hex("buf2", rng.buf(32))
+    rng.inject_entropy(pattern(5))
+    s.hex("buf3", rng.buf(32))
+    rng.inject_entropy(b"")
+    rng.inject_entropy(pattern(40))
+    s.hex("buf4", rng.buf(32))
+    s.out("buf5", rng.buf(9000))
+    s.num("last_u32", rng.u32())
+
+
+@scenario
+def random_long_first_seed(s):
+    s.say("""
+        In a process where the DRBG was never seeded (this scenario has no drbg_seed):
+        hydro_random_inject_entropy(entropy, 48)
+        hydro_random_buf(out, 32)
+    """)
+    s.hex("entropy", seed32(0xD1) + pattern(16))
+    s.hex("out", h.Drbg(seed32(0xD1) + pattern(16)).buf(32))
+
+
+@scenario
+def random_deterministic(s):
+    s.say("""
+        hydro_random_buf_deterministic(out, 300, seed)
+        hydro_random_buf_deterministic(long_out, 9000, seed)
+        Shorter outputs are prefixes of longer ones.
+    """)
+    seed = s.hex("seed", seed32(0xD2))
+    s.hex("out", h.hydro_random_buf_deterministic(300, seed))
+    s.out("long_out", h.hydro_random_buf_deterministic(9000, seed))
 
 
 def check_permutation():
