@@ -597,6 +597,115 @@ replay_kdf(void)
     }
 }
 
+static void
+replay_pwhash_deterministic(void)
+{
+#define PWHASH_VECTOR(I)                                                           \
+    { VEC_PWHASH_DETERMINISTIC_RUN##I##_OPSLIMIT, vec_pwhash_deterministic_key##I, \
+      vec_pwhash_deterministic_mk_key##I, vec_pwhash_deterministic_mk_bytes##I }
+    static const struct {
+        uint64_t       opslimit;
+        const uint8_t *key;
+        const uint8_t *mk_key;
+        const uint8_t *mk_bytes;
+    } vectors[] = {
+        PWHASH_VECTOR(0),
+        PWHASH_VECTOR(1),
+        PWHASH_VECTOR(2),
+    };
+    const char    *passwd     = (const char *) vec_pwhash_deterministic_passwd;
+    const size_t   passwd_len = sizeof vec_pwhash_deterministic_passwd;
+    const uint8_t *salt       = vec_pwhash_deterministic_salt;
+    const uint8_t *master_key = vec_pwhash_deterministic_master_key;
+    uint8_t        key[HYDRO_KEYBYTES];
+    uint8_t        bytes[150];
+    uint64_t       opslimit;
+    size_t         i;
+
+    for (i = 0; i < COUNT(vectors); i++) {
+        opslimit = vectors[i].opslimit;
+        CHECK_AT(hydro_pwhash_deterministic(key, passwd, passwd_len, "pwh_test", NULL, salt,
+                                            opslimit) == 0,
+                 i);
+        CHECK_AT(memcmp(key, vectors[i].key, sizeof key) == 0, i);
+        CHECK_AT(hydro_pwhash_deterministic(key, passwd, passwd_len, "pwh_test", master_key, salt,
+                                            opslimit) == 0,
+                 i);
+        CHECK_AT(memcmp(key, vectors[i].mk_key, sizeof key) == 0, i);
+        CHECK_AT(hydro_pwhash_deterministic_bytes(bytes, sizeof bytes, passwd, passwd_len,
+                                                  "pwh_test", master_key, salt, opslimit) == 0,
+                 i);
+        CHECK_AT(memcmp(bytes, vectors[i].mk_bytes, sizeof bytes) == 0, i);
+    }
+    CHECK(hydro_pwhash_deterministic(key, NULL, 0, "pwh_test", NULL, salt, 1) == 0);
+    CHECK(memcmp(key, VECTOR(pwhash_deterministic, empty_key)) == 0);
+}
+
+static void
+replay_pwhash_create(void)
+{
+    const char    *passwd     = (const char *) vec_pwhash_create_passwd;
+    const size_t   passwd_len = sizeof vec_pwhash_create_passwd;
+    const uint8_t *master_key = vec_pwhash_create_master_key;
+    uint8_t        stored[HYDRO_PWHASH_STOREDBYTES];
+    uint8_t        stored2[HYDRO_PWHASH_STOREDBYTES];
+    uint8_t        key[HYDRO_KEYBYTES];
+
+    seed_drbg(vec_pwhash_create_drbg_seed);
+    CHECK(hydro_pwhash_create(stored, key, passwd, passwd_len, "userfile", master_key, 10) == 0);
+    CHECK(memcmp(stored, VECTOR(pwhash_create, stored)) == 0);
+    CHECK(memcmp(key, VECTOR(pwhash_create, static_key)) == 0);
+    CHECK(hydro_pwhash_create(stored2, NULL, passwd, passwd_len, NULL, master_key, 1) == 0);
+    CHECK(memcmp(stored2, VECTOR(pwhash_create, stored2)) == 0);
+
+    CHECK(hydro_pwhash_verify(stored, sizeof stored, passwd, passwd_len, master_key, 10) == 0);
+    CHECK(hydro_pwhash_verify(stored, sizeof stored, passwd, passwd_len - 1, master_key, 10) == -1);
+    CHECK(hydro_pwhash_derive_static_key(key, stored, sizeof stored, passwd, passwd_len, "otherctx",
+                                         master_key, 10) == 0);
+    CHECK(memcmp(key, VECTOR(pwhash_create, other_static_key)) == 0);
+}
+
+static void
+replay_pwhash_upgrade_reencrypt(void)
+{
+    const char       *passwd         = (const char *) vec_pwhash_upgrade_reencrypt_passwd;
+    const size_t      passwd_len     = sizeof vec_pwhash_upgrade_reencrypt_passwd;
+    const uint8_t    *master_key     = vec_pwhash_upgrade_reencrypt_master_key;
+    const uint8_t    *new_master_key = vec_pwhash_upgrade_reencrypt_new_master_key;
+    hydro_pwhash_info info           = { 0 };
+    uint8_t           stored[HYDRO_PWHASH_STOREDBYTES];
+    uint8_t           static_key[HYDRO_KEYBYTES];
+    uint8_t           master_keys[2 * HYDRO_KEYBYTES];
+    uint8_t           next_draw[16];
+
+    seed_drbg(vec_pwhash_upgrade_reencrypt_drbg_seed);
+    CHECK(hydro_pwhash_create(stored, static_key, passwd, passwd_len, "userfile", master_key, 5) ==
+          0);
+    CHECK(memcmp(stored, VECTOR(pwhash_upgrade_reencrypt, created)) == 0);
+    CHECK(memcmp(static_key, VECTOR(pwhash_upgrade_reencrypt, static_key)) == 0);
+    CHECK(hydro_pwhash_upgrade(stored, sizeof stored, master_key, 12) == 0);
+    CHECK(memcmp(stored, VECTOR(pwhash_upgrade_reencrypt, upgraded)) == 0);
+    CHECK(hydro_pwhash_upgrade(stored, sizeof stored, master_key, 12) == 0);
+    CHECK(memcmp(stored, VECTOR(pwhash_upgrade_reencrypt, upgraded_same)) == 0);
+    CHECK(hydro_pwhash_reencrypt(stored, sizeof stored, master_key, new_master_key) == 0);
+    CHECK(memcmp(stored, VECTOR(pwhash_upgrade_reencrypt, reencrypted)) == 0);
+    memset(static_key, 0, sizeof static_key);
+    CHECK(hydro_pwhash_derive_static_key(static_key, stored, sizeof stored, passwd, passwd_len,
+                                         "userfile", new_master_key, 12) == 0);
+    CHECK(memcmp(static_key, VECTOR(pwhash_upgrade_reencrypt, static_key)) == 0);
+
+    memcpy(master_keys, master_key, HYDRO_KEYBYTES);
+    memcpy(&master_keys[HYDRO_KEYBYTES], new_master_key, HYDRO_KEYBYTES);
+    CHECK(hydro_pwhash_inspect(&info, stored, sizeof stored, master_keys, 2, 8) == 0);
+    CHECK(info.opslimit_base == VEC_PWHASH_UPGRADE_REENCRYPT_BASE_OPSLIMIT);
+    CHECK(info.opslimit_curr == VEC_PWHASH_UPGRADE_REENCRYPT_CURR_OPSLIMIT);
+    CHECK(info.effective_opslimit == VEC_PWHASH_UPGRADE_REENCRYPT_EFFECTIVE_OPSLIMIT);
+    CHECK(info.master_key_index == VEC_PWHASH_UPGRADE_REENCRYPT_MASTER_KEY_INDEX);
+    CHECK(info.needs_rebase == VEC_PWHASH_UPGRADE_REENCRYPT_NEEDS_REBASE_FLAG);
+    hydro_random_buf(next_draw, sizeof next_draw);
+    CHECK(memcmp(next_draw, VECTOR(pwhash_upgrade_reencrypt, next_draw)) == 0);
+}
+
 static const scenario scenarios[] = {
     { "keygen_deterministic", replay_keygen_deterministic, 0 },
     { "keygen_random", replay_keygen_random, 0 },
@@ -622,6 +731,9 @@ static const scenario scenarios[] = {
     { "hash_unkeyed", replay_hash, WITHOUT_KEY },
     { "hash_keyed", replay_hash, WITH_KEY },
     { "kdf", replay_kdf, 0 },
+    { "pwhash_deterministic", replay_pwhash_deterministic, 0 },
+    { "pwhash_create", replay_pwhash_create, 0 },
+    { "pwhash_upgrade_reencrypt", replay_pwhash_upgrade_reencrypt, 0 },
 };
 
 static void

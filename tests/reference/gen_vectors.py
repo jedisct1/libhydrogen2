@@ -483,6 +483,100 @@ def kdf(s):
         s.hex("anon_bytes%d" % i, h.hydro_kdf_derive_bytes(16, subkey_id, b"kdf_test", anon))
 
 
+PASSWD = b"correct horse battery staple"
+
+
+@scenario
+def pwhash_deterministic(s):
+    s.say("""
+        For each i in 0, 1, 2, with run<i>_opslimit:
+          hydro_pwhash_deterministic(key<i>, passwd, 28, "pwh_test", NULL, salt, run<i>_opslimit)
+          hydro_pwhash_deterministic(mk_key<i>, passwd, 28, "pwh_test", master_key, salt,
+                                     run<i>_opslimit)
+          hydro_pwhash_deterministic_bytes(mk_bytes<i>, 150, passwd, 28, "pwh_test", master_key,
+                                           salt, run<i>_opslimit)
+        hydro_pwhash_deterministic(empty_key, NULL, 0, "pwh_test", NULL, salt, 1)
+    """)
+    s.hex("passwd", PASSWD)
+    salt = s.hex("salt", bytes(range(16)))
+    mk = s.hex("master_key", h.hydro_keygen_deterministic(seed32(0xC0)))
+    ctx = b"pwh_test"
+    for i, ops in enumerate((1, 2, 1000)):
+        s.num("run%d_opslimit" % i, ops)
+        s.hex("key%d" % i, h.hydro_pwhash_deterministic(PASSWD, ctx, None, salt, ops))
+        s.hex("mk_key%d" % i, h.hydro_pwhash_deterministic(PASSWD, ctx, mk, salt, ops))
+        raw = h.hydro_pwhash_deterministic_bytes(150, PASSWD, ctx, mk, salt, ops)
+        s.hex("mk_bytes%d" % i, raw)
+    s.hex("empty_key", h.hydro_pwhash_deterministic(b"", ctx, None, salt, 1))
+
+
+@scenario
+def pwhash_create(s):
+    rng = s.drbg(0xC1)
+    s.say(f"""
+        hydro_pwhash_create(stored, static_key, passwd, 28, "userfile", master_key, 10)
+        hydro_pwhash_create(stored2, NULL, passwd, 28, NULL, master_key, 1)
+        Asking for static_key draws nothing, so both records stay the same when the first call
+        passes NULL for static_key_out and ctx.
+        hydro_pwhash_verify(stored, {160 + T}, passwd, 28, master_key, 10) returns 0.
+        hydro_pwhash_derive_static_key(out, stored, {160 + T}, passwd, 28, "userfile", master_key, 10)
+        gives static_key, and with "otherctx" it gives other_static_key.
+    """)
+    s.hex("passwd", PASSWD)
+    mk = s.hex("master_key", h.hydro_keygen_deterministic(seed32(0xC2)))
+    stored, static_key = h.hydro_pwhash_create(rng, PASSWD, b"userfile", mk, 10)
+    s.hex("stored", stored)
+    s.hex("static_key", static_key)
+    s.hex("stored2", h.hydro_pwhash_create(rng, PASSWD, None, mk, 1)[0])
+    assert rejected(h.hydro_pwhash_verify, stored, PASSWD, mk, 9)
+    assert rejected(h.hydro_pwhash_verify, stored, PASSWD + b"r", mk, 10)
+    derive = h.hydro_pwhash_derive_static_key
+    assert derive(stored, PASSWD, b"userfile", mk, 10) == static_key
+    s.hex("other_static_key", derive(stored, PASSWD, b"otherctx", mk, 10))
+    again = h.Drbg(seed32(0xC1))
+    assert h.hydro_pwhash_create(again, PASSWD, None, mk, 10) == (stored, None)
+
+
+@scenario
+def pwhash_upgrade_reencrypt(s):
+    rng = s.drbg(0xC3)
+    s.say(f"""
+        hydro_pwhash_create(stored, static_key, passwd, 28, "userfile", master_key, 5), and
+        created is a copy of stored.
+        hydro_pwhash_upgrade(stored, {160 + T}, master_key, 12), and upgraded is a copy of stored.
+        hydro_pwhash_upgrade(stored, {160 + T}, master_key, 12), and upgraded_same is a copy of stored:
+        no iteration runs, but the record is sealed again under a new nonce.
+        hydro_pwhash_reencrypt(stored, {160 + T}, master_key, new_master_key), and reencrypted is a copy
+        of stored.
+        hydro_pwhash_derive_static_key(out, stored, {160 + T}, passwd, 28, "userfile", new_master_key, 12)
+        still gives static_key.
+        hydro_pwhash_inspect(&info, stored, {160 + T}, master_key || new_master_key, 2, 8) fills info with
+        base_opslimit, curr_opslimit, effective_opslimit, master_key_index, and needs_rebase_flag.
+        It draws nothing.
+        hydro_random_buf(next_draw, 16)
+    """)
+    s.hex("passwd", PASSWD)
+    mk = s.hex("master_key", h.hydro_keygen_deterministic(seed32(0xC4)))
+    new_mk = s.hex("new_master_key", h.hydro_keygen_deterministic(seed32(0xC5)))
+    stored, static_key = h.hydro_pwhash_create(rng, PASSWD, b"userfile", mk, 5)
+    s.hex("static_key", static_key)
+    s.hex("created", stored)
+    stored = s.hex("upgraded", h.hydro_pwhash_upgrade(rng, stored, mk, 12))
+    h.hydro_pwhash_verify(stored, PASSWD, mk, 12)
+    assert rejected(h.hydro_pwhash_upgrade, rng, stored, mk, 11)
+    stored = s.hex("upgraded_same", h.hydro_pwhash_upgrade(rng, stored, mk, 12))
+    stored = s.hex("reencrypted", h.hydro_pwhash_reencrypt(rng, stored, mk, new_mk))
+    derived = h.hydro_pwhash_derive_static_key(stored, PASSWD, b"userfile", new_mk, 12)
+    assert derived == static_key
+    info = h.hydro_pwhash_inspect(stored, [mk, new_mk], 8)
+    s.num("base_opslimit", info.opslimit_base)
+    s.num("curr_opslimit", info.opslimit_curr)
+    s.num("effective_opslimit", info.effective_opslimit)
+    s.num("master_key_index", info.master_key_index)
+    s.num("needs_rebase_flag", info.needs_rebase)
+    s.hex("next_draw", rng.buf(16))
+
+
 def check_permutation():
     """With 24 rounds, the permutation is the one of SHA3-256."""
     for n in (0, 135, 136, 300):
