@@ -17,6 +17,10 @@
 #    define HYDRO_INTERNAL_MAX_WAYS 1
 #endif
 
+#ifdef HYDRO_TEST_HOOKS
+int hydro_internal_test_max_ways = HYDRO_INTERNAL_MAX_WAYS;
+#endif
+
 #if HYDRO_INTERNAL_MAX_WAYS > 1
 static inline int
 hydro_internal_ways(void)
@@ -25,6 +29,9 @@ hydro_internal_ways(void)
 
 #    ifdef __x86_64__
     ways = __builtin_cpu_supports("avx512f") ? 8 : __builtin_cpu_supports("avx2") ? 4 : 2;
+#    endif
+#    ifdef HYDRO_TEST_HOOKS
+    ways = HYDRO_INTERNAL_MIN(ways, hydro_internal_test_max_ways);
 #    endif
     return ways;
 }
