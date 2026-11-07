@@ -50,7 +50,7 @@ hydro_internal_extract(uint8_t *out, size_t len, const uint64_t st[25], size_t s
 }
 
 /*
- * Absorbs a chunk, that can be short.
+ * Absorbs as many whole chunks as the CPU can do at once, or a single one, that can be short.
  * `inner` gets the end of the state of the first chunk.
  * Returns the number of chunks.
  */
@@ -61,7 +61,16 @@ hydro_internal_absorb_some_chunks(uint64_t inner[HYDRO_INTERNAL_INNERLANES],
                                   const uint8_t *in, size_t len, uint8_t first)
 {
     uint64_t st[25];
+    size_t   count;
 
+    count = hydro_internal_absorb_chunks(
+        inner, cvs, start, in, len / HYDRO_INTERNAL_CHUNKBYTES,
+        hydro_internal_trailer_lane(first, true),
+        hydro_internal_trailer_lane(HYDRO_INTERNAL_TRAILER_BLOCK, true),
+        hydro_internal_trailer_lane(HYDRO_INTERNAL_TRAILER_CV, true));
+    if (count > 0) {
+        return count;
+    }
     hydro_internal_copy_lanes(&st[16], start, HYDRO_INTERNAL_INNERLANES);
     hydro_internal_absorb_chunk(st, in, HYDRO_INTERNAL_MIN(len, HYDRO_INTERNAL_CHUNKBYTES), first);
     hydro_internal_extract(cvs, HYDRO_INTERNAL_CVBYTES, st, 0);
@@ -153,11 +162,14 @@ hydro_internal_xor_counter_blocks(uint8_t *buf, size_t len, uint64_t st[25],
     size_t n;
 
     while (pos < len) {
-        n = HYDRO_INTERNAL_MIN(len - pos, HYDRO_INTERNAL_BLOCKBYTES);
-        hydro_internal_counter_block(st, inner, index);
-        hydro_internal_xor_state(&buf[pos], n, st, 0);
+        n = hydro_internal_xor_blocks(&buf[pos], len - pos, inner, index);
+        if (n == 0) {
+            n = HYDRO_INTERNAL_MIN(len - pos, HYDRO_INTERNAL_BLOCKBYTES);
+            hydro_internal_counter_block(st, inner, index);
+            hydro_internal_xor_state(&buf[pos], n, st, 0);
+        }
         pos += n;
-        index++;
+        index += n / HYDRO_INTERNAL_BLOCKBYTES;
     }
 }
 

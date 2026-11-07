@@ -1,7 +1,9 @@
 #if !HYDRO_INTERNAL_STRICT_C99 && (defined(__GNUC__) || defined(__clang__))
 #    define HYDRO_INTERNAL_GNUC 1
+#    define HYDRO_INTERNAL_ALWAYS_INLINE static inline __attribute__((always_inline))
 #else
 #    define HYDRO_INTERNAL_GNUC 0
+#    define HYDRO_INTERNAL_ALWAYS_INLINE static inline
 #endif
 
 /* Without this, large buffers of different functions end up in the same stack frame. */

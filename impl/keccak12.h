@@ -7,4 +7,99 @@
 #include "keccak12/round.h"
 #include "keccak12/scalar64.h"
 
-#define HYDRO_INTERNAL_MAX_WAYS 1
+#if HYDRO_INTERNAL_GNUC && defined(__x86_64__)
+#    include <immintrin.h>
+#    include "keccak12/sse2.h"
+#    define HYDRO_INTERNAL_MAX_WAYS 2
+#else
+#    define HYDRO_INTERNAL_MAX_WAYS 1
+#endif
+
+#if HYDRO_INTERNAL_MAX_WAYS > 1
+static inline int
+hydro_internal_ways(void)
+{
+    const int ways = HYDRO_INTERNAL_MAX_WAYS;
+
+    return ways;
+}
+#endif
+
+/*
+ * Returns how many chunks were absorbed, or 0 if there aren't enough of them.
+ *
+ * `first`, `middle` and `last` are added to lane 16: `first` at the end of the first chunk, `last` at the end of the other ones, and `middle` everywhere else.
+ * `inner` gets the end of the first state, and `cvs` all the chaining values.
+ */
+static inline size_t
+hydro_internal_absorb_chunks(uint64_t       inner[HYDRO_INTERNAL_INNERLANES],
+                             uint8_t        cvs[HYDRO_INTERNAL_MAX_WAYS * HYDRO_INTERNAL_CVBYTES],
+                             const uint64_t start[HYDRO_INTERNAL_INNERLANES], const uint8_t *in,
+                             size_t count, uint64_t first, uint64_t middle, uint64_t last)
+{
+#if HYDRO_INTERNAL_MAX_WAYS > 1
+    const int ways = hydro_internal_ways();
+
+    if (count < 2 || ways < 2) {
+        return 0;
+    }
+    hydro_internal_absorb_chunks_x2(inner, cvs, start, in, first, middle, last);
+    return 2;
+#else
+    (void) inner;
+    (void) cvs;
+    (void) start;
+    (void) in;
+    (void) count;
+    (void) first;
+    (void) middle;
+    (void) last;
+    return 0;
+#endif
+}
+
+#if HYDRO_INTERNAL_MAX_WAYS > 1
+/* `len` has to be 2 blocks. */
+static inline void
+hydro_internal_xor_whole_blocks(uint8_t *buf, size_t len,
+                                const uint64_t inner[HYDRO_INTERNAL_INNERLANES], uint64_t index)
+{
+    (void) len;
+    hydro_internal_xor_blocks_x2(buf, inner, index);
+}
+#endif
+
+/*
+ * Computes several counter blocks at once.
+ * Returns how many bytes were done, or 0.
+ * `inner` must already include the trailer.
+ */
+static inline size_t
+hydro_internal_xor_blocks(uint8_t *buf, size_t len, const uint64_t inner[HYDRO_INTERNAL_INNERLANES],
+                          uint64_t index)
+{
+#if HYDRO_INTERNAL_MAX_WAYS > 1
+    uint8_t   tmp[HYDRO_INTERNAL_MAX_WAYS * HYDRO_INTERNAL_BLOCKBYTES];
+    const int ways = hydro_internal_ways();
+    size_t    size = 2 * HYDRO_INTERNAL_BLOCKBYTES;
+
+    if (len <= HYDRO_INTERNAL_BLOCKBYTES || ways < 2) {
+        return 0;
+    }
+    if (len >= size) {
+        hydro_internal_xor_whole_blocks(buf, size, inner, index);
+        return size;
+    }
+    hydro_internal_memset(tmp, 0, size);
+    hydro_internal_xor_whole_blocks(tmp, size, inner, index);
+    hydro_internal_xor(buf, tmp, len);
+    hydro_internal_wipe(tmp, size);
+    return len;
+#else
+    (void) buf;
+    (void) len;
+    (void) inner;
+    (void) index;
+    return 0;
+#endif
+}
