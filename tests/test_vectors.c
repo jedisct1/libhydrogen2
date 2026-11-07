@@ -21,6 +21,7 @@
 
 #define VECTOR(SCENARIO, NAME) vec_##SCENARIO##_##NAME, sizeof vec_##SCENARIO##_##NAME
 
+extern int hydro_internal_test_max_ways;
 void       hydro_internal_test_rng_reset(void);
 
 enum { DISJOINT, IN_PLACE, DETACHED };
@@ -821,8 +822,10 @@ report_abort(int sig)
 int
 main(void)
 {
-    int    failures_before;
-    size_t i;
+    const int max_ways = hydro_internal_test_max_ways;
+    int       failures_before;
+    int       ways;
+    size_t    i;
 
     for (i = 0; i < MAX_INPUTBYTES; i++) {
         pattern_bytes[i] = (uint8_t) (i * 7 + (i >> 8));
@@ -831,12 +834,15 @@ main(void)
     signal(SIGABRT, report_abort);
     for (i = 0; i < COUNT(scenarios); i++) {
         current = &scenarios[i];
-        /* Without a seed, the library aborts if a scenario draws something when it shouldn't. */
-        hydro_internal_test_rng_reset();
-        failures_before = failures;
-        current->replay();
-        if (failures != failures_before) {
-            printf("  in %s\n", current->name);
+        for (ways = max_ways; ways >= 1; ways /= 2) {
+            hydro_internal_test_max_ways = ways;
+            /* Without a seed, the library aborts if a scenario draws something when it shouldn't. */
+            hydro_internal_test_rng_reset();
+            failures_before = failures;
+            current->replay();
+            if (failures != failures_before) {
+                printf("  in %s, with up to %d states at once\n", current->name, ways);
+            }
         }
     }
     return report("test_vectors");

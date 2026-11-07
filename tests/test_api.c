@@ -39,6 +39,7 @@
 #ifdef HYDRO_TEST_HOOKS
 void       hydro_internal_test_rng_reset(void);
 void       hydro_internal_test_rng_set_counter(uint64_t counter);
+extern int hydro_internal_test_max_ways;
 #endif
 
 #define GUARDBYTES 17 /* Odd, so that nothing is aligned */
@@ -2217,6 +2218,60 @@ test_fork(void)
 }
 #endif
 
+#ifdef HYDRO_TEST_HOOKS
+/* The first width is a single state at once, that the other ones are compared with. */
+static void
+check_simd_widths(const uint8_t *m, size_t len)
+{
+    const int     max = hydro_internal_test_max_ways;
+    uint8_t      *c[2], *out[2];
+    uint8_t       hash[2][32];
+    hydro_session session;
+    int           ways;
+    int           k;
+
+    for (k = 0; k < 2; k++) {
+        c[k]   = new_buffer(len + TAGBYTES);
+        out[k] = new_buffer(len);
+    }
+    for (ways = 1; ways <= 8; ways *= 2) {
+        set_context("len=%zu ways=%d", len, ways);
+        hydro_internal_test_max_ways = ways;
+        k                            = ways > 1 ? 1 : 0;
+        start_session(&session);
+        CHECK(hydro_session_encrypt(&session, c[k], len + TAGBYTES, m, len, m, len) == 0);
+        CHECK(hydro_session_squeeze(&session, out[k], len) == 0);
+        CHECK(hydro_hash_hash(hash[k], sizeof hash[k], m, len, ctx, NULL) == 0);
+        CHECK(guards_ok(c[k], len + TAGBYTES) && guards_ok(out[k], len));
+        CHECK(memcmp(c[0], c[k], len + TAGBYTES) == 0);
+        CHECK(memcmp(out[0], out[k], len) == 0);
+        CHECK(memcmp(hash[0], hash[k], sizeof hash[k]) == 0);
+    }
+    hydro_internal_test_max_ways = max;
+    for (k = 0; k < 2; k++) {
+        free_buffer(c[k]);
+        free_buffer(out[k]);
+    }
+}
+
+static void
+test_simd_widths(void)
+{
+    const size_t max_len = 19 * 8192;
+    uint8_t     *m       = new_buffer(max_len);
+    size_t       n, i;
+
+    fill(m, max_len);
+    for (n = 1; n < 19; n++) {
+        for (i = 0; i < 3; i++) {
+            check_simd_widths(m, n * 128 - 1 + i);
+            check_simd_widths(m, n * 8192 - 1 + i);
+        }
+    }
+    free_buffer(m);
+}
+#endif
+
 static void
 test_bin2hex(void)
 {
@@ -2503,6 +2558,9 @@ static const test_case tests[] = {
 #endif
 #if !HYDRO_INTERNAL_STRICT_C99 && !defined(HYDRO_TEST_HOOKS) && !defined(HYDRO_NO_PLATFORM_TRNG)
     { "fork", test_fork },
+#endif
+#ifdef HYDRO_TEST_HOOKS
+    { "simd_widths", test_simd_widths },
 #endif
     { "bin2hex", test_bin2hex },
     { "hex2bin", test_hex2bin },
