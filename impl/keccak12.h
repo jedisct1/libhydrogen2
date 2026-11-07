@@ -11,7 +11,8 @@
 #    include <immintrin.h>
 #    include "keccak12/sse2.h"
 #    include "keccak12/avx2.h"
-#    define HYDRO_INTERNAL_MAX_WAYS 4
+#    include "keccak12/avx512.h"
+#    define HYDRO_INTERNAL_MAX_WAYS 8
 #else
 #    define HYDRO_INTERNAL_MAX_WAYS 1
 #endif
@@ -23,7 +24,7 @@ hydro_internal_ways(void)
     int ways = HYDRO_INTERNAL_MAX_WAYS;
 
 #    ifdef __x86_64__
-    ways = __builtin_cpu_supports("avx2") ? 4 : 2;
+    ways = __builtin_cpu_supports("avx512f") ? 8 : __builtin_cpu_supports("avx2") ? 4 : 2;
 #    endif
     return ways;
 }
@@ -45,14 +46,19 @@ hydro_internal_absorb_chunks(uint64_t       inner[HYDRO_INTERNAL_INNERLANES],
 {
 #if HYDRO_INTERNAL_MAX_WAYS > 1
     const int ways = hydro_internal_ways();
-#    if HYDRO_INTERNAL_MAX_WAYS == 4
+#    if HYDRO_INTERNAL_MAX_WAYS == 8
     size_t n;
 #    endif
 
     if (count < 2 || ways < 2) {
         return 0;
     }
-#    if HYDRO_INTERNAL_MAX_WAYS == 4
+#    if HYDRO_INTERNAL_MAX_WAYS == 8
+    if (count > 4 && ways >= 8) {
+        n = HYDRO_INTERNAL_MIN(count, 8);
+        hydro_internal_absorb_chunks_x8(inner, cvs, start, in, n, first, middle, last);
+        return n;
+    }
     if (ways >= 4) {
         n = HYDRO_INTERNAL_MIN(count, 4);
         hydro_internal_absorb_chunks_x4(inner, cvs, start, in, n, first, middle, last);
@@ -75,12 +81,16 @@ hydro_internal_absorb_chunks(uint64_t       inner[HYDRO_INTERNAL_INNERLANES],
 }
 
 #if HYDRO_INTERNAL_MAX_WAYS > 1
-/* `len` has to be 2 or 4 blocks. */
+/* `len` has to be 2, 4 or 8 blocks. */
 static inline void
 hydro_internal_xor_whole_blocks(uint8_t *buf, size_t len,
                                 const uint64_t inner[HYDRO_INTERNAL_INNERLANES], uint64_t index)
 {
-#    if HYDRO_INTERNAL_MAX_WAYS == 4
+#    if HYDRO_INTERNAL_MAX_WAYS == 8
+    if (len >= 8 * HYDRO_INTERNAL_BLOCKBYTES) {
+        hydro_internal_xor_blocks_x8(buf, inner, index);
+        return;
+    }
     if (len >= 4 * HYDRO_INTERNAL_BLOCKBYTES) {
         hydro_internal_xor_blocks_x4(buf, inner, index);
         return;
@@ -110,7 +120,7 @@ hydro_internal_xor_blocks(uint8_t *buf, size_t len, const uint64_t inner[HYDRO_I
         return 0;
     }
     if (ways >= 4) {
-        size *= 2;
+        size *= ways == 8 && len > 4 * HYDRO_INTERNAL_BLOCKBYTES ? 4 : 2;
     }
     if (len >= size) {
         hydro_internal_xor_whole_blocks(buf, size, inner, index);
