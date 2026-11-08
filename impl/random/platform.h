@@ -6,6 +6,9 @@
  */
 
 #if HYDRO_INTERNAL_STRICT_C99
+#elif defined(_WIN32)
+#    define HYDRO_INTERNAL_RNG_BACKEND "windows.h"
+#    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_windows.h"
 #elif defined(__unix__) || defined(__unix) || defined(__linux__) || defined(__APPLE__) || \
     defined(__HAIKU__)
 #    define HYDRO_INTERNAL_POSIX       1
