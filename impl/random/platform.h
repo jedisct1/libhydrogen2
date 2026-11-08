@@ -17,6 +17,9 @@
 #elif defined(ESP32) || defined(ESP_PLATFORM)
 #    define HYDRO_INTERNAL_RNG_BACKEND "esp32.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_esp32.h"
+#elif defined(PICO_BUILD)
+#    define HYDRO_INTERNAL_RNG_BACKEND "rp2040.h"
+#    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_rp2040.h"
 #endif
 
 #ifndef HYDRO_INTERNAL_POSIX
