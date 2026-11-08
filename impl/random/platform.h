@@ -17,6 +17,10 @@
 #elif defined(ESP32) || defined(ESP_PLATFORM)
 #    define HYDRO_INTERNAL_RNG_BACKEND "esp32.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_esp32.h"
+#elif defined(NRF52805_XXAA) || defined(NRF52810_XXAA) || defined(NRF52811_XXAA) || \
+    defined(NRF52820_XXAA) || defined(NRF52832_XXAA) || defined(NRF52832_XXAB) ||   \
+    defined(NRF52833_XXAA) || defined(NRF52840_XXAA)
+#    define HYDRO_INTERNAL_RNG_BACKEND "nrf52.h"
 #elif defined(PICO_BUILD)
 #    define HYDRO_INTERNAL_RNG_BACKEND "rp2040.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_rp2040.h"
