@@ -13,6 +13,12 @@
 #    define HYDRO_INTERNAL_NOINLINE
 #endif
 
+#if HYDRO_INTERNAL_GNUC && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#    define HYDRO_INTERNAL_LITTLE_ENDIAN 1
+#else
+#    define HYDRO_INTERNAL_LITTLE_ENDIAN 0
+#endif
+
 #define HYDRO_INTERNAL_MIN(A, B) ((A) < (B) ? (A) : (B))
 
 #define HYDRO_INTERNAL_STATIC_ASSERT(NAME, COND) \

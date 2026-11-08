@@ -1,6 +1,6 @@
 /*
- * Two states at once, with sse2.h.
- * That file also has to define:
+ * Two states at once, with sse2.h or neon.h.
+ * These files also have to define:
  *
  *   SET1(a), SET(a, b)     both lanes set to a, lanes set to a and b
  *   GET0(v)                the first lane

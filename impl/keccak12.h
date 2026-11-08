@@ -7,12 +7,17 @@
 #include "keccak12/round.h"
 #include "keccak12/scalar64.h"
 
+/* NEON is too slow without the SHA-3 instructions. */
 #if HYDRO_INTERNAL_GNUC && defined(__x86_64__)
 #    include <immintrin.h>
 #    include "keccak12/sse2.h"
 #    include "keccak12/avx2.h"
 #    include "keccak12/avx512.h"
 #    define HYDRO_INTERNAL_MAX_WAYS 8
+#elif HYDRO_INTERNAL_LITTLE_ENDIAN && defined(__aarch64__) && defined(__ARM_FEATURE_SHA3)
+#    include <arm_neon.h>
+#    include "keccak12/neon.h"
+#    define HYDRO_INTERNAL_MAX_WAYS 2
 #else
 #    define HYDRO_INTERNAL_MAX_WAYS 1
 #endif
