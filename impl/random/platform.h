@@ -4,7 +4,7 @@
  * HYDRO_INTERNAL_RNG_HAS_SOURCE is 0 if the application has to provide the entropy.
  * HYDRO_INTERNAL_POSIX is 1 if there are POSIX threads and processes.
  *
- * Applications may have to define CHIBIOS: ChibiOS doesn't do it.
+ * Applications may have to define CHIBIOS, STM32F4 or STM32L4: ChibiOS and STM32CubeMX don't do it.
  */
 
 #if HYDRO_INTERNAL_STRICT_C99
@@ -29,6 +29,8 @@
 #elif defined(PICO_BUILD)
 #    define HYDRO_INTERNAL_RNG_BACKEND "rp2040.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_rp2040.h"
+#elif defined(STM32F4) || defined(STM32L4)
+#    define HYDRO_INTERNAL_RNG_BACKEND "stm32.h"
 #endif
 
 #ifndef HYDRO_INTERNAL_POSIX
