@@ -3,9 +3,14 @@
  *
  * HYDRO_INTERNAL_RNG_HAS_SOURCE is 0 if the application has to provide the entropy.
  * HYDRO_INTERNAL_POSIX is 1 if there are POSIX threads and processes.
+ *
+ * Applications may have to define CHIBIOS: ChibiOS doesn't do it.
  */
 
 #if HYDRO_INTERNAL_STRICT_C99
+#elif defined(CHIBIOS)
+#    define HYDRO_INTERNAL_RNG_BACKEND "chibios.h"
+#    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_chibios.h"
 #elif defined(_WIN32)
 #    define HYDRO_INTERNAL_RNG_BACKEND "windows.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_windows.h"
