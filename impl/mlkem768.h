@@ -1,5 +1,7 @@
 #define HYDRO_INTERNAL_MLKEM_N        256
 #define HYDRO_INTERNAL_MLKEM_Q        3329
+#define HYDRO_INTERNAL_MLKEM_POLYBYTES 384 /* 12 bits per coefficient */
+#define HYDRO_INTERNAL_MLKEM_UBYTES   320 /* 10 bits */
 
 /* x / 2^16. The result is below 2q if x < q * 2^16. */
 static inline uint32_t
@@ -116,5 +118,103 @@ hydro_internal_mlkem_mul_acc(uint16_t       acc[HYDRO_INTERNAL_MLKEM_N],
         acc[i]     = (uint16_t) (acc[i] + hydro_internal_mlkem_mont(
                                           a0 * b0 + hydro_internal_mlkem_mont(a1 * b1) * zeta));
         acc[i + 1] = (uint16_t) (acc[i + 1] + hydro_internal_mlkem_mont(a0 * b1 + a1 * b0));
+    }
+}
+
+static void
+hydro_internal_mlkem_encode12(uint8_t        out[HYDRO_INTERNAL_MLKEM_POLYBYTES],
+                              const uint16_t p[HYDRO_INTERNAL_MLKEM_N])
+{
+    uint32_t a, b;
+    int      i;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N / 2; i++) {
+        a              = hydro_internal_mlkem_reduce(p[2 * i]);
+        b              = hydro_internal_mlkem_reduce(p[2 * i + 1]);
+        out[3 * i]     = (uint8_t) a;
+        out[3 * i + 1] = (uint8_t) ((a >> 8) | (b << 4));
+        out[3 * i + 2] = (uint8_t) (b >> 4);
+    }
+}
+
+/* Returns 1 if every coefficient is below q, 0 otherwise. */
+static uint32_t
+hydro_internal_mlkem_decode12(uint16_t      p[HYDRO_INTERNAL_MLKEM_N],
+                              const uint8_t in[HYDRO_INTERNAL_MLKEM_POLYBYTES])
+{
+    uint32_t a, b;
+    uint32_t too_large = 0U;
+    int      i;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N / 2; i++) {
+        a = (uint32_t) in[3 * i] | ((uint32_t) (in[3 * i + 1] & 15) << 8);
+        b = ((uint32_t) in[3 * i + 1] >> 4) | ((uint32_t) in[3 * i + 2] << 4);
+        too_large |= (HYDRO_INTERNAL_MLKEM_Q - 1 - a) | (HYDRO_INTERNAL_MLKEM_Q - 1 - b);
+        p[2 * i]     = (uint16_t) a;
+        p[2 * i + 1] = (uint16_t) b;
+    }
+    return 1U ^ (too_large >> 31);
+}
+
+/* round(x * 2^10 / q) mod 2^10 */
+static inline uint32_t
+hydro_internal_mlkem_compress10(uint32_t x)
+{
+    const uint32_t n = ((uint32_t) hydro_internal_mlkem_reduce(x) << 10) + HYDRO_INTERNAL_MLKEM_Q / 2;
+
+    /* This can be 1 too high. A 64-bit multiplication would be exact, but takes a variable time on Cortex-M3. */
+    const uint32_t t = (n * 630U) >> 21;
+
+    return (t - ((n - t * HYDRO_INTERNAL_MLKEM_Q) >> 31)) & 0x3ffU;
+}
+
+/* round(x * 2^d / q) mod 2^d, with d <= 4 */
+static inline uint32_t
+hydro_internal_mlkem_compress(uint32_t x, int d)
+{
+    const uint32_t n = ((uint32_t) hydro_internal_mlkem_reduce(x) << d) + HYDRO_INTERNAL_MLKEM_Q / 2 + 1;
+
+    return ((n * 80635U) >> 28) & ((1U << d) - 1U);
+}
+
+static void
+hydro_internal_mlkem_encode_u(uint8_t        out[HYDRO_INTERNAL_MLKEM_UBYTES],
+                              const uint16_t p[HYDRO_INTERNAL_MLKEM_N])
+{
+    uint32_t t[4];
+    int      i, j;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N / 4; i++) {
+        for (j = 0; j < 4; j++) {
+            t[j] = hydro_internal_mlkem_compress10(p[4 * i + j]);
+        }
+        out[5 * i]     = (uint8_t) t[0];
+        out[5 * i + 1] = (uint8_t) ((t[0] >> 8) | (t[1] << 2));
+        out[5 * i + 2] = (uint8_t) ((t[1] >> 6) | (t[2] << 4));
+        out[5 * i + 3] = (uint8_t) ((t[2] >> 4) | (t[3] << 6));
+        out[5 * i + 4] = (uint8_t) (t[3] >> 2);
+    }
+}
+
+static void
+hydro_internal_mlkem_decode_u(uint16_t      p[HYDRO_INTERNAL_MLKEM_N],
+                              const uint8_t in[HYDRO_INTERNAL_MLKEM_UBYTES])
+{
+    uint32_t b[5];
+    uint32_t t[4];
+    int      i, j;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N / 4; i++) {
+        for (j = 0; j < 5; j++) {
+            b[j] = in[5 * i + j];
+        }
+        t[0] = b[0] | (b[1] << 8);
+        t[1] = (b[1] >> 2) | (b[2] << 6);
+        t[2] = (b[2] >> 4) | (b[3] << 4);
+        t[3] = (b[3] >> 6) | (b[4] << 2);
+        for (j = 0; j < 4; j++) {
+            p[4 * i + j] =
+                (uint16_t) (((t[j] & 0x3ffU) * HYDRO_INTERNAL_MLKEM_Q + (1U << 9)) >> 10);
+        }
     }
 }
