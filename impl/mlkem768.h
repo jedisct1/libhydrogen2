@@ -1,0 +1,120 @@
+#define HYDRO_INTERNAL_MLKEM_N        256
+#define HYDRO_INTERNAL_MLKEM_Q        3329
+
+/* x / 2^16. The result is below 2q if x < q * 2^16. */
+static inline uint32_t
+hydro_internal_mlkem_mont(uint32_t x)
+{
+    return (x + ((x * 3327U) & 0xffffU) * HYDRO_INTERNAL_MLKEM_Q) >> 16;
+}
+
+/* x mod q, if x < 2^16. */
+static inline uint16_t
+hydro_internal_mlkem_reduce(uint32_t x)
+{
+    return (uint16_t) (x - ((x * 20159U) >> 26) * HYDRO_INTERNAL_MLKEM_Q);
+}
+
+static void
+hydro_internal_mlkem_reduce_all(uint16_t p[HYDRO_INTERNAL_MLKEM_N])
+{
+    int i;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N; i++) {
+        p[i] = hydro_internal_mlkem_reduce(p[i]);
+    }
+}
+
+/* 17^bitrev(i) * 2^16 */
+static const uint16_t hydro_internal_mlkem_zetas[128] = {
+        2285, 2571, 2970, 1812, 1493, 1422,  287,  202, 3158,  622, 1577,  182,
+         962, 2127, 1855, 1468,  573, 2004,  264,  383, 2500, 1458, 1727, 3199,
+        2648, 1017,  732,  608, 1787,  411, 3124, 1758, 1223,  652, 2777, 1015,
+        2036, 1491, 3047, 1785,  516, 3321, 3009, 2663, 1711, 2167,  126, 1469,
+        2476, 3239, 3058,  830,  107, 1908, 3082, 2378, 2931,  961, 1821, 2604,
+         448, 2264,  677, 2054, 2226,  430,  555,  843, 2078,  871, 1550,  105,
+         422,  587,  177, 3094, 3038, 2869, 1574, 1653, 3083,  778, 1159, 3182,
+        2552, 1483, 2727, 1119, 1739,  644, 2457,  349,  418,  329, 3173, 3254,
+         817, 1097,  603,  610, 1322, 2044, 1864,  384, 2114, 3193, 1218, 1994,
+        2455,  220, 2142, 1670, 2144, 1799, 2051,  794, 1819, 2475, 2459,  478,
+        3221, 3021,  996,  991,  958, 1869, 1522, 1628
+};
+
+/* The input can be a bit larger than q. The output is below q. */
+static void
+hydro_internal_mlkem_ntt(uint16_t p[HYDRO_INTERNAL_MLKEM_N])
+{
+    uint32_t zeta;
+    uint32_t t;
+    int      k = 1;
+    int      len, start, j;
+
+    /* Every layer adds up to 2q, so this ends below 16q, which still fits in 16 bits. */
+    for (len = 128; len >= 2; len >>= 1) {
+        for (start = 0; start < HYDRO_INTERNAL_MLKEM_N; start += 2 * len) {
+            zeta = hydro_internal_mlkem_zetas[k++];
+            for (j = start; j < start + len; j++) {
+                t          = hydro_internal_mlkem_mont(zeta * p[j + len]);
+                p[j + len] = (uint16_t) (p[j] + 2 * HYDRO_INTERNAL_MLKEM_Q - t);
+                p[j]       = (uint16_t) (p[j] + t);
+            }
+        }
+    }
+    hydro_internal_mlkem_reduce_all(p);
+}
+
+/* Also multiplies by 2^16. The output is below 2q. */
+static void
+hydro_internal_mlkem_invntt(uint16_t p[HYDRO_INTERNAL_MLKEM_N])
+{
+    uint32_t zeta;
+    uint32_t a, b;
+    int      k = 127;
+    int      len, start, j;
+
+    /* The limit doubles after every layer, so values are also reduced in the middle. */
+    hydro_internal_mlkem_reduce_all(p);
+    for (len = 2; len <= 128; len <<= 1) {
+        for (start = 0; start < HYDRO_INTERNAL_MLKEM_N; start += 2 * len) {
+            zeta = hydro_internal_mlkem_zetas[k--];
+            for (j = start; j < start + len; j++) {
+                a          = p[j];
+                b          = p[j + len];
+                p[j]       = (uint16_t) (a + b);
+                p[j + len] = (uint16_t) hydro_internal_mlkem_mont(
+                    zeta * (b + 8 * HYDRO_INTERNAL_MLKEM_Q - a));
+            }
+        }
+        if (len == 16) {
+            hydro_internal_mlkem_reduce_all(p);
+        }
+    }
+    for (j = 0; j < HYDRO_INTERNAL_MLKEM_N; j++) {
+        p[j] = (uint16_t) hydro_internal_mlkem_mont((uint32_t) p[j] * 1441U); /* 2^32 / 128 mod q */
+    }
+}
+
+/* acc += a * b / 2^16, which adds up to 2q. */
+static void
+hydro_internal_mlkem_mul_acc(uint16_t       acc[HYDRO_INTERNAL_MLKEM_N],
+                             const uint16_t a[HYDRO_INTERNAL_MLKEM_N],
+                             const uint16_t b[HYDRO_INTERNAL_MLKEM_N])
+{
+    uint32_t a0, a1, b0, b1;
+    uint32_t zeta;
+    int      i;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N; i += 2) {
+        a0   = a[i];
+        a1   = a[i + 1];
+        b0   = b[i];
+        b1   = b[i + 1];
+        zeta = hydro_internal_mlkem_zetas[64 + i / 4];
+        if ((i & 2) != 0) {
+            zeta = HYDRO_INTERNAL_MLKEM_Q - zeta;
+        }
+        acc[i]     = (uint16_t) (acc[i] + hydro_internal_mlkem_mont(
+                                          a0 * b0 + hydro_internal_mlkem_mont(a1 * b1) * zeta));
+        acc[i + 1] = (uint16_t) (acc[i + 1] + hydro_internal_mlkem_mont(a0 * b1 + a1 * b0));
+    }
+}

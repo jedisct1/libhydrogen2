@@ -32,3 +32,6 @@
 #include "impl/hash.h"
 #include "impl/kdf.h"
 #include "impl/pwhash.h"
+#ifndef HYDRO_NO_PQ
+#    include "impl/mlkem768.h"
+#endif
