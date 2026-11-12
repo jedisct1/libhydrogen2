@@ -1,3 +1,12 @@
+/*
+ * ML-KEM-768, but with other hash functions than in FIPS 203.
+ *
+ * Coefficients are only reduced when they have to be. Comments say how large they can be.
+ * Products are divided by 2^16 (Montgomery).
+ *
+ * Only hydro_internal_mlkem_sample_uniform() has branches that depend on its input, and that input is public.
+ */
+
 #define HYDRO_INTERNAL_MLKEM_N        256
 #define HYDRO_INTERNAL_MLKEM_Q        3329
 #define HYDRO_INTERNAL_MLKEM_POLYBYTES 384 /* 12 bits per coefficient */
@@ -122,6 +131,78 @@ hydro_internal_mlkem_mul_acc(uint16_t       acc[HYDRO_INTERNAL_MLKEM_N],
         acc[i]     = (uint16_t) (acc[i] + hydro_internal_mlkem_mont(
                                           a0 * b0 + hydro_internal_mlkem_mont(a1 * b1) * zeta));
         acc[i + 1] = (uint16_t) (acc[i + 1] + hydro_internal_mlkem_mont(a0 * b1 + a1 * b0));
+    }
+}
+
+/* SampleNTT() */
+static void
+hydro_internal_mlkem_sample_uniform(uint16_t p[HYDRO_INTERNAL_MLKEM_N], const uint8_t rho[32],
+                                    int x, int y)
+{
+    hydro_internal_mlkem_xof xof;
+    /* A group of 3 bytes can be split between two blocks. */
+    uint8_t  buf[2 + HYDRO_INTERNAL_MLKEM_XOF_READBYTES];
+    size_t   len = 0;
+    size_t   pos = 0;
+    uint32_t d1, d2;
+    int      i = 0;
+
+    hydro_internal_mlkem_xof_start(&xof, rho, (uint8_t) x, (uint8_t) y);
+    while (i < HYDRO_INTERNAL_MLKEM_N) {
+        if (len - pos < 3) {
+            hydro_internal_move(buf, sizeof buf, 0, pos, len - pos);
+            len -= pos;
+            pos = 0;
+            hydro_internal_mlkem_xof_read(&xof, &buf[len]);
+            len += HYDRO_INTERNAL_MLKEM_XOF_READBYTES;
+        }
+        d1 = (uint32_t) buf[pos] | ((uint32_t) (buf[pos + 1] & 15) << 8);
+        d2 = ((uint32_t) buf[pos + 1] >> 4) | ((uint32_t) buf[pos + 2] << 4);
+        pos += 3;
+        /*
+         * A value that is too large gets overwritten.
+         * A branch would be slow here, because it can't be predicted.
+         */
+        p[i] = (uint16_t) d1;
+        i += d1 < HYDRO_INTERNAL_MLKEM_Q;
+        if (i < HYDRO_INTERNAL_MLKEM_N) {
+            p[i] = (uint16_t) d2;
+            i += d2 < HYDRO_INTERNAL_MLKEM_Q;
+        }
+    }
+}
+
+/* SamplePolyCBD() with eta = 2. The output is between q - 2 and q + 2. */
+static void
+hydro_internal_mlkem_sample_noise(uint16_t p[HYDRO_INTERNAL_MLKEM_N], const uint8_t sigma[32],
+                                  int n)
+{
+    uint8_t  buf[HYDRO_INTERNAL_MLKEM_PRFBYTES];
+    uint32_t pairs;
+    int      i, j;
+
+    hydro_internal_mlkem_prf(buf, sigma, (uint8_t) n);
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N / 8; i++) {
+        pairs = hydro_internal_load32_le(&buf[4 * i]);
+        pairs = (pairs & 0x55555555U) + ((pairs >> 1) & 0x55555555U);
+        for (j = 0; j < 8; j++) {
+            p[8 * i + j] =
+                (uint16_t) (HYDRO_INTERNAL_MLKEM_Q + (pairs & 3U) - ((pairs >> 2) & 3U));
+            pairs >>= 4;
+        }
+    }
+    hydro_internal_wipe(buf, sizeof buf);
+}
+
+static void
+hydro_internal_mlkem_add_noise(uint16_t p[HYDRO_INTERNAL_MLKEM_N],
+                               uint16_t tmp[HYDRO_INTERNAL_MLKEM_N], const uint8_t sigma[32], int n)
+{
+    int i;
+
+    hydro_internal_mlkem_sample_noise(tmp, sigma, n);
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N; i++) {
+        p[i] = (uint16_t) (p[i] + tmp[i]);
     }
 }
 
