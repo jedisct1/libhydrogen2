@@ -12,14 +12,20 @@
 #define HYDRO_INTERNAL_MLKEM_Q        3329
 #define HYDRO_INTERNAL_MLKEM_POLYBYTES 384 /* 12 bits per coefficient */
 #define HYDRO_INTERNAL_MLKEM_UBYTES   320 /* 10 bits */
+#define HYDRO_INTERNAL_MLKEM_VBYTES   128 /* 4 bits */
 #define HYDRO_INTERNAL_MLKEM_EKBYTES  1184
 #define HYDRO_INTERNAL_MLKEM_CTBYTES  1088
+#define HYDRO_INTERNAL_MLKEM_SSBYTES  32
 #define HYDRO_INTERNAL_MLKEM_PRFBYTES 128
 
 HYDRO_INTERNAL_STATIC_ASSERT(mlkem_ekbytes, HYDRO_INTERNAL_MLKEM_EKBYTES ==
                                                 HYDRO_INTERNAL_MLKEM_K *
                                                         HYDRO_INTERNAL_MLKEM_POLYBYTES +
                                                     32);
+HYDRO_INTERNAL_STATIC_ASSERT(mlkem_ctbytes,
+                             HYDRO_INTERNAL_MLKEM_CTBYTES ==
+                                 HYDRO_INTERNAL_MLKEM_K * HYDRO_INTERNAL_MLKEM_UBYTES +
+                                     HYDRO_INTERNAL_MLKEM_VBYTES);
 
 #include "mlkem768_hash.h"
 
@@ -334,6 +340,18 @@ hydro_internal_mlkem_expand_d(uint8_t seeds[64], const uint8_t d[32])
 }
 
 static void
+hydro_internal_mlkem_expand_m(uint8_t k_coins[64], const uint8_t m[32],
+                              const uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES])
+{
+    uint8_t in[32 + 32];
+
+    hydro_internal_memcpy(in, m, 32);
+    hydro_internal_mlkem_h(&in[32], ek, HYDRO_INTERNAL_MLKEM_EKBYTES);
+    hydro_internal_mlkem_g(k_coins, in, sizeof in);
+    hydro_internal_wipe(in, sizeof in);
+}
+
+static void
 hydro_internal_mlkem_matrix_row(uint16_t acc[HYDRO_INTERNAL_MLKEM_N],
                                 uint16_t tmp[HYDRO_INTERNAL_MLKEM_N], const uint8_t rho[32],
                                 uint16_t vec[HYDRO_INTERNAL_MLKEM_K][HYDRO_INTERNAL_MLKEM_N],
@@ -394,4 +412,154 @@ hydro_internal_mlkem_ek_ok(const uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES])
         ok &= hydro_internal_mlkem_decode12(p, &ek[i * HYDRO_INTERNAL_MLKEM_POLYBYTES]);
     }
     return ok;
+}
+
+/*
+ * Writes a part of the ciphertext, or compares it. The first parts are u, and the last one is v.
+ * Not inlined, so that `part` only takes stack space when it's needed.
+ */
+static HYDRO_INTERNAL_NOINLINE uint32_t
+hydro_internal_mlkem_output(uint8_t *ct, const uint8_t *expected, int index,
+                            const uint16_t p[HYDRO_INTERNAL_MLKEM_N])
+{
+    const size_t offset = (size_t) index * HYDRO_INTERNAL_MLKEM_UBYTES;
+    uint8_t      part[HYDRO_INTERNAL_MLKEM_UBYTES];
+    size_t       len = HYDRO_INTERNAL_MLKEM_UBYTES;
+    int          i;
+
+    if (index < HYDRO_INTERNAL_MLKEM_K) {
+        hydro_internal_mlkem_encode_u(part, p);
+    } else {
+        len = HYDRO_INTERNAL_MLKEM_VBYTES;
+        for (i = 0; i < HYDRO_INTERNAL_MLKEM_VBYTES; i++) {
+            part[i] = (uint8_t) (hydro_internal_mlkem_compress(p[2 * i], 4) |
+                                 (hydro_internal_mlkem_compress(p[2 * i + 1], 4) << 4));
+        }
+    }
+    if (ct != NULL) {
+        hydro_internal_memcpy(&ct[offset], part, len);
+    }
+    return expected != NULL ? hydro_internal_ct_equal(&expected[offset], part, len) : 1U;
+}
+
+/*
+ * Writes the ciphertext to `ct`, or compares it with `expected`. The other one must be NULL.
+ * Returns 0 if they are different, 1 otherwise.
+ * Comparing small parts avoids having a second ciphertext on the stack.
+ */
+static HYDRO_INTERNAL_NOINLINE uint32_t
+hydro_internal_mlkem_encrypt(uint8_t *ct, const uint8_t *expected,
+                             const uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES], const uint8_t m[32],
+                             const uint8_t coins[32])
+{
+    uint16_t       r[HYDRO_INTERNAL_MLKEM_K][HYDRO_INTERNAL_MLKEM_N];
+    uint16_t       acc[HYDRO_INTERNAL_MLKEM_N];
+    uint16_t       tmp[HYDRO_INTERNAL_MLKEM_N];
+    const uint8_t *rho = &ek[HYDRO_INTERNAL_MLKEM_K * HYDRO_INTERNAL_MLKEM_POLYBYTES];
+    const uint32_t zero = hydro_internal_optblocker;
+    const uint32_t one  = 1U ^ zero;
+    uint32_t       bits;
+    uint32_t       ok = 1U;
+    int            i;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_K; i++) {
+        hydro_internal_mlkem_sample_noise(r[i], coins, i);
+        hydro_internal_mlkem_ntt(r[i]);
+    }
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_K; i++) {
+        hydro_internal_mlkem_matrix_row(acc, tmp, rho, r, i, true);
+        hydro_internal_mlkem_invntt(acc);
+        hydro_internal_mlkem_add_noise(acc, tmp, coins, HYDRO_INTERNAL_MLKEM_K + i);
+        ok &= hydro_internal_mlkem_output(ct, expected, i, acc);
+    }
+
+    hydro_internal_mlkem_zero(acc);
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_K; i++) {
+        (void) hydro_internal_mlkem_decode12(tmp, &ek[i * HYDRO_INTERNAL_MLKEM_POLYBYTES]);
+        hydro_internal_mlkem_reduce_all(tmp);
+        hydro_internal_mlkem_mul_acc(acc, tmp, r[i]);
+    }
+    hydro_internal_mlkem_invntt(acc);
+    hydro_internal_mlkem_add_noise(acc, tmp, coins, 2 * HYDRO_INTERNAL_MLKEM_K);
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N; i++) {
+        bits   = ((m[i / 8] ^ zero) >> (i % 8)) & one;
+        acc[i] = (uint16_t) (acc[i] + (((uint32_t) 0U - bits) & (HYDRO_INTERNAL_MLKEM_Q / 2 + 1)));
+    }
+    ok &= hydro_internal_mlkem_output(ct, expected, HYDRO_INTERNAL_MLKEM_K, acc);
+
+    HYDRO_INTERNAL_WIPE_OBJECT(&r);
+    HYDRO_INTERNAL_WIPE_OBJECT(&acc);
+    HYDRO_INTERNAL_WIPE_OBJECT(&tmp);
+
+    return ok;
+}
+
+static HYDRO_INTERNAL_NOINLINE void
+hydro_internal_mlkem_decrypt(uint8_t m[32], const uint8_t ct[HYDRO_INTERNAL_MLKEM_CTBYTES],
+                             const uint8_t sigma[32])
+{
+    const uint8_t *v = &ct[HYDRO_INTERNAL_MLKEM_K * HYDRO_INTERNAL_MLKEM_UBYTES];
+    uint16_t       acc[HYDRO_INTERNAL_MLKEM_N];
+    uint16_t       s[HYDRO_INTERNAL_MLKEM_N];
+    uint16_t       u[HYDRO_INTERNAL_MLKEM_N];
+    uint32_t       x;
+    int            i;
+
+    hydro_internal_mlkem_zero(acc);
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_K; i++) {
+        hydro_internal_mlkem_sample_noise(s, sigma, i);
+        hydro_internal_mlkem_ntt(s);
+        hydro_internal_mlkem_decode_u(u, &ct[i * HYDRO_INTERNAL_MLKEM_UBYTES]);
+        hydro_internal_mlkem_ntt(u);
+        hydro_internal_mlkem_mul_acc(acc, s, u);
+    }
+    hydro_internal_mlkem_invntt(acc);
+
+    hydro_internal_memset(m, 0, 32);
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N; i++) {
+        x = ((uint32_t) (v[i / 2] >> (4 * (i % 2))) & 15U) * HYDRO_INTERNAL_MLKEM_Q;
+        x = ((x + 8U) >> 4) + 2 * HYDRO_INTERNAL_MLKEM_Q - acc[i];
+        m[i / 8] = (uint8_t) (m[i / 8] | (hydro_internal_mlkem_compress(x, 1) << (i % 8)));
+    }
+    HYDRO_INTERNAL_WIPE_OBJECT(&acc);
+    HYDRO_INTERNAL_WIPE_OBJECT(&s);
+}
+
+static void
+hydro_internal_mlkem_encaps(uint8_t       ct[HYDRO_INTERNAL_MLKEM_CTBYTES],
+                            uint8_t       ss[HYDRO_INTERNAL_MLKEM_SSBYTES],
+                            const uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES], const uint8_t m[32])
+{
+    uint8_t k_coins[64];
+
+    hydro_internal_mlkem_expand_m(k_coins, m, ek);
+    (void) hydro_internal_mlkem_encrypt(ct, NULL, ek, m, &k_coins[32]);
+    hydro_internal_memcpy(ss, k_coins, HYDRO_INTERNAL_MLKEM_SSBYTES);
+    hydro_internal_wipe(k_coins, sizeof k_coins);
+}
+
+/*
+ * `dz` has the seeds d and z of the secret key.
+ * If the ciphertext is not valid, the shared secret only depends on z and on the ciphertext.
+ */
+static void
+hydro_internal_mlkem_decaps(uint8_t       ss[HYDRO_INTERNAL_MLKEM_SSBYTES],
+                            const uint8_t ct[HYDRO_INTERNAL_MLKEM_CTBYTES],
+                            const uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES], const uint8_t dz[64])
+{
+    uint8_t  seeds[64];
+    uint8_t  m[32];
+    uint8_t  k_coins[64];
+    uint32_t ok;
+
+    hydro_internal_mlkem_expand_d(seeds, dz);
+    hydro_internal_mlkem_decrypt(m, ct, &seeds[32]);
+    hydro_internal_mlkem_expand_m(k_coins, m, ek);
+    ok = hydro_internal_mlkem_encrypt(NULL, ct, ek, m, &k_coins[32]);
+    hydro_internal_mlkem_j(ss, &dz[32], ct);
+    hydro_internal_ct_copy(ss, k_coins, HYDRO_INTERNAL_MLKEM_SSBYTES,
+                           hydro_internal_ct_nonzero_mask(ok, hydro_internal_optblocker));
+    hydro_internal_wipe(seeds, sizeof seeds);
+    hydro_internal_wipe(m, sizeof m);
+    hydro_internal_wipe(k_coins, sizeof k_coins);
 }
