@@ -2,6 +2,10 @@
 #define HYDRO_INTERNAL_MLKEM_Q        3329
 #define HYDRO_INTERNAL_MLKEM_POLYBYTES 384 /* 12 bits per coefficient */
 #define HYDRO_INTERNAL_MLKEM_UBYTES   320 /* 10 bits */
+#define HYDRO_INTERNAL_MLKEM_CTBYTES  1088
+#define HYDRO_INTERNAL_MLKEM_PRFBYTES 128
+
+#include "mlkem768_hash.h"
 
 /* x / 2^16. The result is below 2q if x < q * 2^16. */
 static inline uint32_t
