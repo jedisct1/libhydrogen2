@@ -8,11 +8,18 @@
  */
 
 #define HYDRO_INTERNAL_MLKEM_N        256
+#define HYDRO_INTERNAL_MLKEM_K        3
 #define HYDRO_INTERNAL_MLKEM_Q        3329
 #define HYDRO_INTERNAL_MLKEM_POLYBYTES 384 /* 12 bits per coefficient */
 #define HYDRO_INTERNAL_MLKEM_UBYTES   320 /* 10 bits */
+#define HYDRO_INTERNAL_MLKEM_EKBYTES  1184
 #define HYDRO_INTERNAL_MLKEM_CTBYTES  1088
 #define HYDRO_INTERNAL_MLKEM_PRFBYTES 128
+
+HYDRO_INTERNAL_STATIC_ASSERT(mlkem_ekbytes, HYDRO_INTERNAL_MLKEM_EKBYTES ==
+                                                HYDRO_INTERNAL_MLKEM_K *
+                                                        HYDRO_INTERNAL_MLKEM_POLYBYTES +
+                                                    32);
 
 #include "mlkem768_hash.h"
 
@@ -131,6 +138,16 @@ hydro_internal_mlkem_mul_acc(uint16_t       acc[HYDRO_INTERNAL_MLKEM_N],
         acc[i]     = (uint16_t) (acc[i] + hydro_internal_mlkem_mont(
                                           a0 * b0 + hydro_internal_mlkem_mont(a1 * b1) * zeta));
         acc[i + 1] = (uint16_t) (acc[i + 1] + hydro_internal_mlkem_mont(a0 * b1 + a1 * b0));
+    }
+}
+
+static void
+hydro_internal_mlkem_zero(uint16_t p[HYDRO_INTERNAL_MLKEM_N])
+{
+    int i;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_N; i++) {
+        p[i] = 0;
     }
 }
 
@@ -302,4 +319,79 @@ hydro_internal_mlkem_decode_u(uint16_t      p[HYDRO_INTERNAL_MLKEM_N],
                 (uint16_t) (((t[j] & 0x3ffU) * HYDRO_INTERNAL_MLKEM_Q + (1U << 9)) >> 10);
         }
     }
+}
+
+/* Gives rho || sigma. */
+static void
+hydro_internal_mlkem_expand_d(uint8_t seeds[64], const uint8_t d[32])
+{
+    uint8_t in[32 + 1];
+
+    hydro_internal_memcpy(in, d, 32);
+    in[32] = HYDRO_INTERNAL_MLKEM_K;
+    hydro_internal_mlkem_g(seeds, in, sizeof in);
+    hydro_internal_wipe(in, sizeof in);
+}
+
+static void
+hydro_internal_mlkem_matrix_row(uint16_t acc[HYDRO_INTERNAL_MLKEM_N],
+                                uint16_t tmp[HYDRO_INTERNAL_MLKEM_N], const uint8_t rho[32],
+                                uint16_t vec[HYDRO_INTERNAL_MLKEM_K][HYDRO_INTERNAL_MLKEM_N],
+                                int row, bool transposed)
+{
+    int j;
+
+    hydro_internal_mlkem_zero(acc);
+    for (j = 0; j < HYDRO_INTERNAL_MLKEM_K; j++) {
+        /* In FIPS 203, the column comes first. */
+        hydro_internal_mlkem_sample_uniform(tmp, rho, transposed ? row : j, transposed ? j : row);
+        hydro_internal_mlkem_mul_acc(acc, tmp, vec[j]);
+    }
+}
+
+/* There is no secret key to return: `d` is enough to compute it again. */
+static void
+hydro_internal_mlkem_keygen(uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES], const uint8_t d[32])
+{
+    uint16_t s[HYDRO_INTERNAL_MLKEM_K][HYDRO_INTERNAL_MLKEM_N];
+    uint16_t acc[HYDRO_INTERNAL_MLKEM_N];
+    uint16_t tmp[HYDRO_INTERNAL_MLKEM_N];
+    uint8_t  seeds[64];
+    int      i, j;
+
+    hydro_internal_mlkem_expand_d(seeds, d);
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_K; i++) {
+        hydro_internal_mlkem_sample_noise(s[i], &seeds[32], i);
+        hydro_internal_mlkem_ntt(s[i]);
+    }
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_K; i++) {
+        hydro_internal_mlkem_matrix_row(acc, tmp, seeds, s, i, false);
+        hydro_internal_mlkem_sample_noise(tmp, &seeds[32], HYDRO_INTERNAL_MLKEM_K + i);
+        hydro_internal_mlkem_ntt(tmp);
+        for (j = 0; j < HYDRO_INTERNAL_MLKEM_N; j++) {
+            /* 1353 = 2^32 mod q */
+            acc[j] = (uint16_t) (hydro_internal_mlkem_mont((uint32_t) acc[j] * 1353U) + tmp[j]);
+        }
+        hydro_internal_mlkem_encode12(&ek[i * HYDRO_INTERNAL_MLKEM_POLYBYTES], acc);
+    }
+    hydro_internal_memcpy(&ek[HYDRO_INTERNAL_MLKEM_K * HYDRO_INTERNAL_MLKEM_POLYBYTES], seeds, 32);
+
+    HYDRO_INTERNAL_WIPE_OBJECT(&s);
+    HYDRO_INTERNAL_WIPE_OBJECT(&acc);
+    HYDRO_INTERNAL_WIPE_OBJECT(&tmp);
+    hydro_internal_wipe(seeds, sizeof seeds);
+}
+
+/* The modulus check of FIPS 203. */
+static HYDRO_INTERNAL_NOINLINE uint32_t
+hydro_internal_mlkem_ek_ok(const uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES])
+{
+    uint16_t p[HYDRO_INTERNAL_MLKEM_N];
+    uint32_t ok = 1U;
+    int      i;
+
+    for (i = 0; i < HYDRO_INTERNAL_MLKEM_K; i++) {
+        ok &= hydro_internal_mlkem_decode12(p, &ek[i * HYDRO_INTERNAL_MLKEM_POLYBYTES]);
+    }
+    return ok;
 }
