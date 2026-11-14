@@ -35,4 +35,5 @@
 #ifndef HYDRO_NO_PQ
 #    include "impl/pq_common.h"
 #    include "impl/mlkem768.h"
+#    include "impl/kem.h"
 #endif

@@ -23,6 +23,12 @@
 #define HYDRO_INTERNAL_STRICT_C99 0
 #endif
 
+#if !defined(HYDRO_NO_PQ)
+#if SIZE_MAX < 66666UL
+#error "PQ suite requires SIZE_MAX >= 66666 and >= 66,666 B objects (or -DHYDRO_NO_PQ)"
+#endif
+#endif
+
 #if !HYDRO_INTERNAL_STRICT_C99 && (defined(__clang__) || defined(__GNUC__))
 #define HYDRO_WARN_UNUSED_RESULT __attribute__((warn_unused_result))
 #else
@@ -513,6 +519,35 @@ int  hydro_session_admit_at(hydro_session_pending *pending,
     HYDRO_WARN_UNUSED_RESULT;
 
 void hydro_session_pending_wipe(hydro_session_pending *pending);
+
+
+/* ------------------------------------------------------------------------ */
+
+#ifndef HYDRO_NO_PQ
+#define HYDRO_KX_PUBLICKEYBYTES (HYDRO_HEADERBYTES + 1184)
+#define HYDRO_KX_SECRETKEYBYTES (HYDRO_HEADERBYTES + 64)
+
+typedef struct hydro_kx_secret_key {
+    uint8_t bytes[HYDRO_KX_SECRETKEYBYTES];
+} hydro_kx_secret_key;
+
+typedef struct hydro_kx_keypair {
+    uint8_t             pk[HYDRO_KX_PUBLICKEYBYTES];
+    hydro_kx_secret_key sk;
+} hydro_kx_keypair;
+#endif /* !HYDRO_NO_PQ */
+
+#ifndef HYDRO_NO_PQ
+
+
+/* ------------------------------------------------------------------------ */
+
+void hydro_kx_keygen(hydro_kx_keypair *static_kp);
+
+void hydro_kx_keygen_deterministic(hydro_kx_keypair *static_kp,
+                                   const uint8_t     seed[HYDRO_SEEDBYTES]);
+
+#endif /* !HYDRO_NO_PQ */
 
 
 /* ------------------------------------------------------------------------ */
