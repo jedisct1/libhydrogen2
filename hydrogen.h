@@ -535,6 +535,10 @@ typedef struct hydro_kx_keypair {
     uint8_t             pk[HYDRO_KX_PUBLICKEYBYTES];
     hydro_kx_secret_key sk;
 } hydro_kx_keypair;
+
+void hydro_kx_set_key_id(hydro_kx_keypair *kp, uint32_t key_id);
+
+int  hydro_kx_pk_validate(const uint8_t *pk, size_t pk_len) HYDRO_WARN_UNUSED_RESULT;
 #endif /* !HYDRO_NO_PQ */
 
 #ifndef HYDRO_NO_PQ
