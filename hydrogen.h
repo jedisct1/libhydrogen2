@@ -547,6 +547,9 @@ void hydro_kx_keygen(hydro_kx_keypair *static_kp);
 void hydro_kx_keygen_deterministic(hydro_kx_keypair *static_kp,
                                    const uint8_t     seed[HYDRO_SEEDBYTES]);
 
+int  hydro_kx_sk_to_keypair(hydro_kx_keypair          *kp,
+                            const hydro_kx_secret_key *sk) HYDRO_WARN_UNUSED_RESULT;
+
 #endif /* !HYDRO_NO_PQ */
 
 
