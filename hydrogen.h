@@ -541,6 +541,26 @@ void hydro_kx_set_key_id(hydro_kx_keypair *kp, uint32_t key_id);
 int  hydro_kx_pk_validate(const uint8_t *pk, size_t pk_len) HYDRO_WARN_UNUSED_RESULT;
 #endif /* !HYDRO_NO_PQ */
 
+
+/* ------------------------------------------------------------------------ */
+
+#ifndef HYDRO_NO_PQ
+#define HYDRO_KEM_PACKETBYTES (HYDRO_HEADERBYTES + 1088)
+
+int hydro_kem_encaps(hydro_session *session,
+                     uint8_t        packet[HYDRO_KEM_PACKETBYTES],
+                     const char     ctx[HYDRO_CONTEXTBYTES],
+                     const uint8_t  peer_pk[HYDRO_KX_PUBLICKEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_kem_decaps(hydro_session          *session,
+                     const uint8_t          *packet,
+                     size_t                  packet_len,
+                     const char              ctx[HYDRO_CONTEXTBYTES],
+                     const hydro_kx_keypair *kp)
+    HYDRO_WARN_UNUSED_RESULT;
+#endif /* !HYDRO_NO_PQ */
+
 #ifndef HYDRO_NO_PQ
 
 
