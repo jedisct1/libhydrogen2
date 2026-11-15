@@ -1,3 +1,5 @@
+/* Keys, boxes, and the first packet of a handshake start with the suite, then the key ID. */
+
 static inline bool
 hydro_internal_header_match(const uint8_t header[HYDRO_HEADERBYTES],
                             const uint8_t key[HYDRO_HEADERBYTES])

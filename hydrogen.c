@@ -36,4 +36,5 @@
 #    include "impl/pq_common.h"
 #    include "impl/mlkem768.h"
 #    include "impl/kem.h"
+#    include "impl/kx.h"
 #endif
