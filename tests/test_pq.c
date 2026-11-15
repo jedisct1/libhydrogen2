@@ -21,6 +21,8 @@
 #include "check.h"
 #include "watch.h"
 
+#define TAGBYTES HYDRO_TAGBYTES
+#define CTBYTES  HYDRO_INTERNAL_CTBYTES
 #define EKBYTES  HYDRO_INTERNAL_EKBYTES
 #define PKBYTES  HYDRO_KX_PUBLICKEYBYTES
 
@@ -28,6 +30,7 @@
 
 #define BAD_LENGTHS(LEN) { 0, (LEN) - 1, (LEN) + 1, SIZE_MAX }
 
+static const char    ctx[]         = "test_pq_";
 static const uint8_t bad_suites[]  = { OTHER_SUITE_ID, 0, 0x81 }; /* the last two don't exist */
 
 /* In every handshake, Alice is the Initiator and Bob is the Responder. */
@@ -108,6 +111,12 @@ copy_of(const uint8_t *in, size_t len)
 }
 
 static void
+flip(void *mem, size_t offset)
+{
+    ((uint8_t *) mem)[offset] ^= (uint8_t) (1 << (offset % 8));
+}
+
+static void
 make_kx_keypair(hydro_kx_keypair *kp, uint8_t n, uint32_t key_id)
 {
     uint8_t seed[HYDRO_SEEDBYTES];
@@ -131,6 +140,9 @@ set_coefficient(uint8_t pk[PKBYTES], int i, unsigned int value)
     }
 }
 
+#define BAD_PKS      (COUNT(bad_suites) + 1)
+#define BAD_KEYPAIRS (BAD_PKS + HYDRO_HEADERBYTES)
+
 /* Public keys that nothing accepts: another suite, or a coefficient that is too large. */
 static void
 make_bad_pk(uint8_t bad[PKBYTES], const uint8_t pk[PKBYTES], size_t i)
@@ -143,7 +155,30 @@ make_bad_pk(uint8_t bad[PKBYTES], const uint8_t pk[PKBYTES], size_t i)
     }
 }
 
+static void
+make_bad_keypair(hydro_kx_keypair *bad, const hydro_kx_keypair *kp, size_t i)
+{
+    memcpy(bad, kp, sizeof *bad);
+    if (i < BAD_PKS) {
+        make_bad_pk(bad->pk, kp->pk, i);
+        memcpy(bad->sk.bytes, bad->pk, HYDRO_HEADERBYTES);
+    } else {
+        flip(bad->sk.bytes, i - BAD_PKS);
+    }
+}
+
 #define HELLOBYTES 5
+#define FRAMEBYTES (HELLOBYTES + TAGBYTES)
+#define MSG_ID     7
+
+static void
+seal(hydro_session *tx, bool indexed, uint8_t frame[FRAMEBYTES])
+{
+    CHECK((indexed ? hydro_session_encrypt_at(tx, frame, FRAMEBYTES, "hello", HELLOBYTES, MSG_ID,
+                                              NULL, 0)
+                   : hydro_session_encrypt(tx, frame, FRAMEBYTES, "hello", HELLOBYTES, NULL,
+                                           0)) == 0);
+}
 
 static struct {
     hydro_session_pending pending;
@@ -217,6 +252,112 @@ test_kx_pk_validate(void)
     free(short_pk);
 }
 
+static void
+test_kem(void)
+{
+    hydro_session    a, b, c;
+    hydro_kx_keypair other;
+    uint8_t          packet[HYDRO_KEM_PACKETBYTES];
+    uint8_t         *received;
+    uint8_t          frame[FRAMEBYTES];
+    uint8_t          m[HELLOBYTES];
+    size_t           i;
+
+    CHECK_WORKS(hydro_kem_encaps(&a, packet, ctx, bob.pk));
+    received = copy_of(packet, sizeof packet);
+    CHECK_WORKS(hydro_kem_decaps(&b, received, sizeof packet, ctx, &bob));
+    CHECK(memcmp(&a, &b, sizeof a) == 0);
+    free(received);
+
+    seal(&a, false, frame);
+    for (i = HYDRO_HEADERBYTES; i < sizeof packet; i++) {
+        at = (long) i;
+        flip(packet, i);
+        CHECK_WORKS(hydro_kem_decaps(&b, packet, sizeof packet, ctx, &bob));
+        CHECK_REJECTED(hydro_session_decrypt(&b, m, sizeof m, frame, sizeof frame, NULL, 0));
+        flip(packet, i);
+    }
+    CHECK_WORKS(hydro_kem_decaps(&b, packet, sizeof packet, "test_pq-", &bob));
+    CHECK_REJECTED(hydro_session_decrypt(&b, m, sizeof m, frame, sizeof frame, NULL, 0));
+    make_kx_keypair(&other, 'x', hydro_header_key_id(bob.pk));
+    CHECK_WORKS(hydro_kem_decaps(&b, packet, sizeof packet, ctx, &other));
+    CHECK_REJECTED(hydro_session_decrypt(&b, m, sizeof m, frame, sizeof frame, NULL, 0));
+
+    /* The end of the secret key is only used for ciphertexts that are not valid. */
+    memcpy(&other, &bob, sizeof other);
+    flip(other.sk.bytes, sizeof other.sk.bytes - 1);
+    CHECK_WORKS(hydro_kem_decaps(&b, packet, sizeof packet, ctx, &other));
+    CHECK_WORKS(hydro_session_decrypt(&b, m, sizeof m, frame, sizeof frame, NULL, 0));
+    for (i = HYDRO_HEADERBYTES; i < sizeof packet; i += CTBYTES - 1) {
+        at = (long) i;
+        flip(packet, i);
+        CHECK_WORKS(hydro_kem_decaps(&b, packet, sizeof packet, ctx, &bob));
+        CHECK_WORKS(hydro_kem_decaps(&c, packet, sizeof packet, ctx, &other));
+        CHECK_AT(memcmp(&b, &c, sizeof b) != 0, at);
+        flip(packet, i);
+    }
+}
+
+static void
+test_kem_failures(void)
+{
+    static const size_t bad_lengths[] = BAD_LENGTHS(HYDRO_KEM_PACKETBYTES);
+    hydro_session       session;
+    hydro_kx_keypair    bad_kp;
+    uint8_t             packet[HYDRO_KEM_PACKETBYTES];
+    uint8_t             received[HYDRO_KEM_PACKETBYTES];
+    uint8_t             bad_pk[PKBYTES];
+    uint8_t            *short_packet;
+    size_t              i;
+
+    CHECK_WORKS(hydro_kem_encaps(&session, received, ctx, bob.pk));
+    short_packet = copy_of(received, 1);
+    memset(&session, FILLER, sizeof session);
+    memset(packet, FILLER, sizeof packet);
+    watch(&session, sizeof session);
+    watch(packet, sizeof packet);
+    for (i = 0; i < 4; i++) {
+        hydro_session *const session_arg = i == 0 ? NULL : &session;
+        uint8_t *const       packet_arg  = i == 1 ? NULL : packet;
+        const char *const    ctx_arg     = i == 2 ? NULL : ctx;
+
+        at = (long) i;
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_kem_encaps(session_arg, packet_arg, ctx_arg,
+                                                    i == 3 ? NULL : bob.pk));
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_kem_decaps(session_arg, packet_arg, sizeof packet, ctx_arg,
+                                                    i == 3 ? NULL : &bob));
+    }
+    for (i = 0; i < COUNT(bad_lengths); i++) {
+        at = (long) i;
+        CHECK_REFUSED(hydro_kem_decaps(&session, short_packet, bad_lengths[i], ctx, &bob));
+    }
+    free(short_packet);
+
+    for (i = 0; i < BAD_PKS; i++) {
+        at = (long) i;
+        make_bad_pk(bad_pk, bob.pk, i);
+        expect_zeros(&session, sizeof session);
+        expect_zeros(packet, sizeof packet);
+        CHECK_REJECTED(hydro_kem_encaps(&session, packet, ctx, bad_pk));
+    }
+    for (i = 0; i < BAD_KEYPAIRS; i++) {
+        at = (long) i;
+        make_bad_keypair(&bad_kp, &bob, i);
+        memcpy(received, bad_kp.pk, HYDRO_HEADERBYTES);
+        expect_zeros(&session, sizeof session);
+        CHECK_REJECTED(hydro_kem_decaps(&session, received, sizeof received, ctx, &bad_kp));
+    }
+    memcpy(received, bob.pk, HYDRO_HEADERBYTES);
+    for (i = 0; i < HYDRO_HEADERBYTES; i++) {
+        at = (long) i;
+        flip(received, i);
+        expect_zeros(&session, sizeof session);
+        CHECK_REJECTED(hydro_kem_decaps(&session, received, sizeof received, ctx, &bob));
+        flip(received, i);
+    }
+    unwatch();
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
@@ -225,6 +366,8 @@ typedef struct test_case {
 static const test_case tests[] = {
     { "kx_keys", .run = test_kx_keys },
     { "kx_pk_validate", .run = test_kx_pk_validate },
+    { "kem", .run = test_kem },
+    { "kem_failures", .run = test_kem_failures },
 };
 
 static void
