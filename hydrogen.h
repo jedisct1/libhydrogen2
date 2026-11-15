@@ -586,6 +586,14 @@ int hydro_kx_n_1(hydro_session *tx,
                  const uint8_t  peer_static_pk[HYDRO_KX_PUBLICKEYBYTES])
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_kx_n_2(hydro_session          *rx,
+                 const uint8_t          *packet1,
+                 size_t                  packet1_len,
+                 const char              ctx[HYDRO_CONTEXTBYTES],
+                 const uint8_t           psk[HYDRO_KEYBYTES],
+                 const hydro_kx_keypair *static_kp)
+    HYDRO_WARN_UNUSED_RESULT;
+
 int hydro_kx_n_2_keyring(hydro_session          *rx,
                          const uint8_t          *packet1,
                          size_t                  packet1_len,

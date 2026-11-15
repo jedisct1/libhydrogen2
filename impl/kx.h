@@ -220,3 +220,11 @@ hydro_kx_n_2_keyring(hydro_session *rx, const uint8_t *packet1, size_t packet1_l
 
     return 0;
 }
+
+int
+hydro_kx_n_2(hydro_session *rx, const uint8_t *packet1, size_t packet1_len,
+             const char ctx[HYDRO_CONTEXTBYTES], const uint8_t psk[HYDRO_KEYBYTES],
+             const hydro_kx_keypair *static_kp)
+{
+    return hydro_kx_n_2_keyring(rx, packet1, packet1_len, ctx, psk, static_kp, 1);
+}
