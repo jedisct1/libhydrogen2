@@ -376,6 +376,14 @@ hydro_kx_nk_2_keyring(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_N
     return 0;
 }
 
+int
+hydro_kx_nk_2(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_NK_PACKET2BYTES],
+              const uint8_t *packet1, size_t packet1_len, const char ctx[HYDRO_CONTEXTBYTES],
+              const uint8_t psk[HYDRO_KEYBYTES], const hydro_kx_keypair *static_kp)
+{
+    return hydro_kx_nk_2_keyring(pending, packet2, packet1, packet1_len, ctx, psk, static_kp, 1);
+}
+
 static int
 hydro_internal_kx_nk_3(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *packet2,
                        size_t packet2_len, uint8_t step)
