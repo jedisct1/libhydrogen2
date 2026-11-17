@@ -521,6 +521,84 @@ hydro_kx_kk_2(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_KK_PACKET
     return 0;
 }
 
+/*
+ * Unknown clients get the same kind of reply, for a public key that nobody has the secret key of.
+ * This doesn't leak which client it is, or if it was found.
+ */
+static HYDRO_INTERNAL_NOINLINE void
+hydro_internal_kx_kk_find_and_reply(hydro_session *hs, hydro_session_pending *pending,
+                                    uint8_t        packet2[HYDRO_KX_KK_PACKET2BYTES],
+                                    const uint8_t  payload[HYDRO_INTERNAL_KK_PAYLOADBYTES],
+                                    const uint8_t *pks, size_t count)
+{
+    const uint32_t      zero = hydro_internal_optblocker;
+    const uint32_t      id   = hydro_internal_load32_le(payload);
+    uint8_t             peer_pk[HYDRO_KX_PUBLICKEYBYTES];
+    hydro_kx_secret_key unused_sk;
+    uint8_t            *candidate = packet2; /* To save stack space */
+    const uint8_t      *entry;
+    uint32_t            found = 0U;
+    uint32_t            matches;
+    uint32_t            mask;
+    size_t              found_at = 0;
+    size_t              i;
+
+    hydro_internal_kx_ephemeral(&unused_sk, &peer_pk[HYDRO_HEADERBYTES]);
+    hydro_internal_wipe(unused_sk.bytes, sizeof unused_sk.bytes);
+    hydro_internal_header_set(peer_pk, id);
+    hydro_internal_memcpy(candidate, peer_pk, HYDRO_KX_PUBLICKEYBYTES);
+    for (i = 0; i < count; i++) {
+        entry   = &pks[i * HYDRO_KX_PUBLICKEYBYTES];
+        matches = hydro_internal_ct_equal(entry, peer_pk, HYDRO_HEADERBYTES) & (found ^ 1U);
+        mask    = hydro_internal_ct_nonzero_mask(matches, zero);
+        hydro_internal_ct_copy(candidate, entry, HYDRO_KX_PUBLICKEYBYTES, mask);
+        found_at |= i & ((size_t) 0U - (size_t) (mask & 1U));
+        found |= matches;
+    }
+    /* 0 is for anonymous clients. */
+    found &= hydro_internal_ct_nonzero_mask(id, zero) &
+             hydro_internal_mlkem_ek_ok(&candidate[HYDRO_HEADERBYTES]);
+    mask = hydro_internal_ct_nonzero_mask(found, zero);
+    hydro_internal_ct_copy(peer_pk, candidate, HYDRO_KX_PUBLICKEYBYTES, mask);
+    found_at &= (size_t) 0U - (size_t) (mask & 1U);
+    hydro_internal_kx_kk_reply(hs, pending, packet2, &payload[HYDRO_INTERNAL_KEYIDBYTES], peer_pk,
+                               (uint8_t) found, found_at);
+}
+
+int
+hydro_kx_kk_2_keyring(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_KK_PACKET2BYTES],
+                      const uint8_t *packet1, size_t packet1_len,
+                      const char ctx[HYDRO_CONTEXTBYTES], const uint8_t *peer_pks,
+                      size_t peer_pk_count, const hydro_kx_keypair *static_kps,
+                      size_t static_kp_count)
+{
+    hydro_session  hs;
+    const uint8_t *in;
+    uint8_t        payload[HYDRO_INTERNAL_KK_PAYLOADBYTES];
+
+    if (pending == NULL || packet2 == NULL || packet1 == NULL || ctx == NULL || peer_pks == NULL ||
+        static_kps == NULL || !hydro_internal_count_ok(peer_pk_count, HYDRO_KX_PUBLICKEYBYTES) ||
+        !hydro_internal_count_ok(static_kp_count, sizeof *static_kps)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (packet1_len != HYDRO_KX_KK_PACKET1BYTES) {
+        return -1;
+    }
+    in = hydro_internal_in(packet1, HYDRO_KX_KK_PACKET1BYTES);
+    if (!hydro_internal_kx_kk_open(&hs, payload, in, ctx,
+                                   static_kps, static_kp_count)) {
+        hydro_session_wipe(&hs);
+        hydro_session_pending_wipe(pending);
+        hydro_internal_wipe(packet2, HYDRO_KX_KK_PACKET2BYTES);
+        return -1;
+    }
+    hydro_internal_kx_kk_find_and_reply(
+        &hs, pending, packet2, payload,
+        hydro_internal_in(peer_pks, peer_pk_count * HYDRO_KX_PUBLICKEYBYTES), peer_pk_count);
+
+    return 0;
+}
+
 int
 hydro_kx_kk_3(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *packet2,
               size_t packet2_len, const hydro_kx_keypair *static_kp)

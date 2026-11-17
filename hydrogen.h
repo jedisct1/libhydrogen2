@@ -671,6 +671,17 @@ int hydro_kx_kk_2(hydro_session_pending  *pending,
                   const hydro_kx_keypair *static_kp)
     HYDRO_WARN_UNUSED_RESULT;
 
+int hydro_kx_kk_2_keyring(hydro_session_pending  *pending,
+                          uint8_t                 packet2[HYDRO_KX_KK_PACKET2BYTES],
+                          const uint8_t          *packet1,
+                          size_t                  packet1_len,
+                          const char              ctx[HYDRO_CONTEXTBYTES],
+                          const uint8_t          *peer_pks,
+                          size_t                  peer_pk_count,
+                          const hydro_kx_keypair *static_kps,
+                          size_t                  static_kp_count)
+    HYDRO_WARN_UNUSED_RESULT;
+
 int hydro_kx_kk_3(hydro_kx_state         *state,
                   hydro_session_pair     *pair,
                   const uint8_t          *packet2,
