@@ -8,10 +8,13 @@
 #define HYDRO_INTERNAL_PATTERN_KK 0x03
 
 #define HYDRO_INTERNAL_STEP_NK_3  0x11
+#define HYDRO_INTERNAL_STEP_KK_3  0x21
 
 #define HYDRO_INTERNAL_CTBYTES         HYDRO_INTERNAL_MLKEM_CTBYTES
 #define HYDRO_INTERNAL_EKBYTES         HYDRO_INTERNAL_MLKEM_EKBYTES
 #define HYDRO_INTERNAL_SSBYTES         HYDRO_INTERNAL_MLKEM_SSBYTES
+#define HYDRO_INTERNAL_KEYIDBYTES      (HYDRO_HEADERBYTES - 1)
+#define HYDRO_INTERNAL_KK_PAYLOADBYTES (HYDRO_INTERNAL_KEYIDBYTES + HYDRO_INTERNAL_EKBYTES)
 
 HYDRO_INTERNAL_STATIC_ASSERT(kx_n_packet1,
                              HYDRO_KX_N_PACKET1BYTES == HYDRO_KEM_PACKETBYTES + HYDRO_TAGBYTES);
@@ -20,6 +23,13 @@ HYDRO_INTERNAL_STATIC_ASSERT(kx_nk_packet1,
                                  HYDRO_KEM_PACKETBYTES + HYDRO_INTERNAL_EKBYTES + HYDRO_TAGBYTES);
 HYDRO_INTERNAL_STATIC_ASSERT(kx_nk_packet2,
                              HYDRO_KX_NK_PACKET2BYTES == HYDRO_INTERNAL_CTBYTES + HYDRO_TAGBYTES);
+HYDRO_INTERNAL_STATIC_ASSERT(kx_kk_packet1,
+                             HYDRO_KX_KK_PACKET1BYTES ==
+                                 HYDRO_KEM_PACKETBYTES + HYDRO_INTERNAL_KEYIDBYTES +
+                                 HYDRO_INTERNAL_EKBYTES + HYDRO_TAGBYTES);
+HYDRO_INTERNAL_STATIC_ASSERT(kx_kk_packet2,
+                             HYDRO_KX_KK_PACKET2BYTES ==
+                                 2 * HYDRO_INTERNAL_CTBYTES + HYDRO_TAGBYTES);
 HYDRO_INTERNAL_STATIC_ASSERT(kx_rekey_block, HYDRO_TAGBYTES + 64 <= HYDRO_INTERNAL_BLOCKBYTES);
 
 static void
@@ -416,4 +426,129 @@ hydro_kx_nk_3(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *pa
               size_t packet2_len)
 {
     return hydro_internal_kx_nk_3(state, pair, packet2, packet2_len, HYDRO_INTERNAL_STEP_NK_3);
+}
+
+int
+hydro_kx_kk_1(hydro_kx_state *state, uint8_t packet1[HYDRO_KX_KK_PACKET1BYTES],
+              const char ctx[HYDRO_CONTEXTBYTES],
+              const uint8_t peer_static_pk[HYDRO_KX_PUBLICKEYBYTES],
+              const hydro_kx_keypair *static_kp)
+{
+    uint8_t *payload;
+    uint8_t  digest[32];
+
+    if (state == NULL || packet1 == NULL || ctx == NULL || peer_static_pk == NULL ||
+        static_kp == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    hydro_kx_state_wipe(state);
+    if (!hydro_internal_kx_pk_ok(peer_static_pk) || !hydro_internal_kx_keypair_ok(static_kp)) {
+        hydro_internal_wipe(packet1, HYDRO_KX_KK_PACKET1BYTES);
+        return -1;
+    }
+    payload = &packet1[HYDRO_KEM_PACKETBYTES];
+    hydro_internal_kx_initiate(&state->hs, packet1, HYDRO_INTERNAL_PATTERN_KK, ctx, NULL,
+                               peer_static_pk);
+    hydro_internal_memcpy(payload, &static_kp->pk[1], HYDRO_INTERNAL_KEYIDBYTES);
+    hydro_internal_kx_ephemeral(&state->eph_sk, &payload[HYDRO_INTERNAL_KEYIDBYTES]);
+    hydro_internal_kx_encrypt(&state->hs, payload, HYDRO_INTERNAL_KK_PAYLOADBYTES);
+    hydro_internal_mlkem_h(digest, static_kp->pk, HYDRO_KX_PUBLICKEYBYTES);
+    hydro_session_absorb(&state->hs, digest, sizeof digest);
+    state->step = HYDRO_INTERNAL_STEP_KK_3;
+
+    return 0;
+}
+
+/* The payload is the key ID and the ephemeral key of the Initiator. */
+static bool
+hydro_internal_kx_kk_open(hydro_session *hs, uint8_t payload[HYDRO_INTERNAL_KK_PAYLOADBYTES],
+                          const uint8_t packet1[HYDRO_KX_KK_PACKET1BYTES],
+                          const char    ctx[HYDRO_CONTEXTBYTES],
+                          const hydro_kx_keypair *kps, size_t count)
+{
+    return hydro_internal_kx_respond_keyring(hs, payload, HYDRO_INTERNAL_KK_PAYLOADBYTES, packet1,
+                                             HYDRO_INTERNAL_PATTERN_KK, ctx, NULL, kps, count) &&
+           hydro_internal_verdict(hydro_internal_mlkem_ek_ok(&payload[HYDRO_INTERNAL_KEYIDBYTES]));
+}
+
+static void
+hydro_internal_kx_kk_reply(hydro_session *hs, hydro_session_pending *pending,
+                           uint8_t       packet2[HYDRO_KX_KK_PACKET2BYTES],
+                           const uint8_t e_ek[HYDRO_INTERNAL_EKBYTES],
+                           const uint8_t peer_pk[HYDRO_KX_PUBLICKEYBYTES], uint8_t peer_found,
+                           size_t peer_index)
+{
+    uint8_t digest[32];
+
+    hydro_internal_mlkem_h(digest, peer_pk, HYDRO_KX_PUBLICKEYBYTES);
+    hydro_session_absorb(hs, digest, sizeof digest);
+    hydro_internal_kx_encaps_ephemeral(hs, packet2, e_ek);
+    hydro_internal_kx_encaps_static(hs, &packet2[HYDRO_INTERNAL_CTBYTES], peer_pk);
+    hydro_internal_kx_tag(hs, &packet2[2 * HYDRO_INTERNAL_CTBYTES]);
+    hydro_internal_pending_setup(pending, hs, HYDRO_ROLE_RESPONDER, peer_found, peer_index);
+}
+
+int
+hydro_kx_kk_2(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_KK_PACKET2BYTES],
+              const uint8_t *packet1, size_t packet1_len, const char ctx[HYDRO_CONTEXTBYTES],
+              const uint8_t           peer_static_pk[HYDRO_KX_PUBLICKEYBYTES],
+              const hydro_kx_keypair *static_kp)
+{
+    hydro_session  hs;
+    const uint8_t *in;
+    uint8_t        payload[HYDRO_INTERNAL_KK_PAYLOADBYTES];
+
+    if (pending == NULL || packet2 == NULL || packet1 == NULL || ctx == NULL ||
+        peer_static_pk == NULL || static_kp == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (packet1_len != HYDRO_KX_KK_PACKET1BYTES) {
+        return -1;
+    }
+    in = hydro_internal_in(packet1, HYDRO_KX_KK_PACKET1BYTES);
+    if (!hydro_internal_kx_pk_ok(peer_static_pk) ||
+        !hydro_internal_kx_kk_open(&hs, payload, in, ctx, static_kp, 1) ||
+        !hydro_internal_verdict(
+            hydro_internal_ct_equal(payload, &peer_static_pk[1], HYDRO_INTERNAL_KEYIDBYTES))) {
+        hydro_session_wipe(&hs);
+        hydro_session_pending_wipe(pending);
+        hydro_internal_wipe(packet2, HYDRO_KX_KK_PACKET2BYTES);
+        return -1;
+    }
+    hydro_internal_kx_kk_reply(&hs, pending, packet2, &payload[HYDRO_INTERNAL_KEYIDBYTES],
+                               peer_static_pk, 1, 0);
+
+    return 0;
+}
+
+int
+hydro_kx_kk_3(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *packet2,
+              size_t packet2_len, const hydro_kx_keypair *static_kp)
+{
+    hydro_session  hs;
+    const uint8_t *in;
+
+    if (state == NULL || pair == NULL || packet2 == NULL || static_kp == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (packet2_len != HYDRO_KX_KK_PACKET2BYTES) {
+        return -1;
+    }
+    if (state->step != HYDRO_INTERNAL_STEP_KK_3) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    if (!hydro_internal_kx_keypair_ok(static_kp)) {
+        hydro_session_pair_wipe(pair);
+        return -1;
+    }
+    in = hydro_internal_in(packet2, HYDRO_KX_KK_PACKET2BYTES);
+    hs = state->hs;
+    hydro_internal_kx_decaps_ephemeral(&hs, in, &state->eph_sk);
+    hydro_internal_kx_decaps_static(&hs, &in[HYDRO_INTERNAL_CTBYTES], static_kp);
+    if (hydro_internal_kx_finish(&hs, pair, &in[2 * HYDRO_INTERNAL_CTBYTES]) != 0) {
+        return -1;
+    }
+    hydro_kx_state_wipe(state);
+
+    return 0;
 }
