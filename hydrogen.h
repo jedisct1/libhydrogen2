@@ -579,6 +579,9 @@ int hydro_kem_decaps(hydro_session          *session,
 #define HYDRO_KX_XX_PACKET3BYTES (2277 + HYDRO_TAGBYTES)
 #define HYDRO_KX_XX_PACKET4BYTES (1088 + HYDRO_TAGBYTES)
 
+#define HYDRO_KX_NN_PACKET1BYTES (1189 + HYDRO_TAGBYTES)
+#define HYDRO_KX_NN_PACKET2BYTES (1088 + HYDRO_TAGBYTES)
+
 typedef struct hydro_kx_state {
     hydro_session       hs;
     hydro_kx_secret_key eph_sk;
@@ -737,6 +740,28 @@ int hydro_kx_xx_5(hydro_kx_state         *state,
                   const uint8_t          *packet4,
                   size_t                  packet4_len,
                   const hydro_kx_keypair *static_kp) HYDRO_WARN_UNUSED_RESULT;
+
+
+/* ------------------------------------------------------------------------ */
+
+int hydro_kx_nn_1(hydro_kx_state *state,
+                  uint8_t         packet1[HYDRO_KX_NN_PACKET1BYTES],
+                  const char      ctx[HYDRO_CONTEXTBYTES],
+                  const uint8_t   psk[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_kx_nn_2(hydro_session_pending *pending,
+                  uint8_t                packet2[HYDRO_KX_NN_PACKET2BYTES],
+                  const uint8_t         *packet1,
+                  size_t                 packet1_len,
+                  const char             ctx[HYDRO_CONTEXTBYTES],
+                  const uint8_t          psk[HYDRO_KEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_kx_nn_3(hydro_kx_state     *state,
+                  hydro_session_pair *pair,
+                  const uint8_t      *packet2,
+                  size_t              packet2_len) HYDRO_WARN_UNUSED_RESULT;
 
 #endif /* !HYDRO_NO_PQ */
 

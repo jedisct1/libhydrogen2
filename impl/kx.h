@@ -7,6 +7,7 @@
 #define HYDRO_INTERNAL_PATTERN_NK 0x02
 #define HYDRO_INTERNAL_PATTERN_KK 0x03
 #define HYDRO_INTERNAL_PATTERN_XX 0x04
+#define HYDRO_INTERNAL_PATTERN_NN 0x05
 
 #define HYDRO_INTERNAL_STEP_NK_3  0x11
 #define HYDRO_INTERNAL_STEP_KK_3  0x21
@@ -14,6 +15,7 @@
 #define HYDRO_INTERNAL_STEP_XX_3B 0x32
 #define HYDRO_INTERNAL_STEP_XX_5  0x33
 #define HYDRO_INTERNAL_STEP_XX_4  0x34
+#define HYDRO_INTERNAL_STEP_NN_3  0x41
 
 #define HYDRO_INTERNAL_CTBYTES         HYDRO_INTERNAL_MLKEM_CTBYTES
 #define HYDRO_INTERNAL_EKBYTES         HYDRO_INTERNAL_MLKEM_EKBYTES
@@ -44,6 +46,8 @@ HYDRO_INTERNAL_STATIC_ASSERT(kx_xx_packet2,
 HYDRO_INTERNAL_STATIC_ASSERT(kx_xx_packet3, HYDRO_KX_XX_PACKET3BYTES == HYDRO_KX_XX_PACKET2BYTES);
 HYDRO_INTERNAL_STATIC_ASSERT(kx_xx_packet4,
                              HYDRO_KX_XX_PACKET4BYTES == HYDRO_INTERNAL_CTBYTES + HYDRO_TAGBYTES);
+HYDRO_INTERNAL_STATIC_ASSERT(kx_nn_packet1, HYDRO_KX_NN_PACKET1BYTES == HYDRO_KX_XX_PACKET1BYTES);
+HYDRO_INTERNAL_STATIC_ASSERT(kx_nn_packet2, HYDRO_KX_NN_PACKET2BYTES == HYDRO_KX_NK_PACKET2BYTES);
 HYDRO_INTERNAL_STATIC_ASSERT(kx_rekey_block, HYDRO_TAGBYTES + 64 <= HYDRO_INTERNAL_BLOCKBYTES);
 
 static void
@@ -358,6 +362,7 @@ hydro_kx_nk_1(hydro_kx_state *state, uint8_t packet1[HYDRO_KX_NK_PACKET1BYTES],
     return 0;
 }
 
+/* NK and NN answer the same way. */
 static void
 hydro_internal_kx_nk_reply(hydro_session *hs, hydro_session_pending *pending,
                            uint8_t       packet2[HYDRO_KX_NK_PACKET2BYTES],
@@ -408,6 +413,10 @@ hydro_kx_nk_2(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_NK_PACKET
     return hydro_kx_nk_2_keyring(pending, packet2, packet1, packet1_len, ctx, psk, static_kp, 1);
 }
 
+/*
+ * The last step of NK and NN, whose packet 2 has the same layout.
+ * This works on a copy, because a bad packet must not change `state`.
+ */
 static int
 hydro_internal_kx_nk_3(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *packet2,
                        size_t packet2_len, uint8_t step)
@@ -655,6 +664,7 @@ hydro_internal_kx_psk_header(uint8_t header[HYDRO_HEADERBYTES], const uint8_t *p
     }
 }
 
+/* The first packet of XX and NN has the same layout: a header, an ephemeral key and a tag. */
 static void
 hydro_internal_kx_e_start(hydro_session *hs, uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES],
                           const uint8_t *psk, const uint8_t packet1[HYDRO_KX_XX_PACKET1BYTES])
@@ -876,4 +886,55 @@ hydro_kx_xx_5(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *pa
     hydro_kx_state_wipe(state);
 
     return ret;
+}
+
+int
+hydro_kx_nn_1(hydro_kx_state *state, uint8_t packet1[HYDRO_KX_NN_PACKET1BYTES],
+              const char ctx[HYDRO_CONTEXTBYTES], const uint8_t psk[HYDRO_KEYBYTES])
+{
+    if (state == NULL || packet1 == NULL || ctx == NULL || psk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    hydro_kx_state_wipe(state);
+    if (psk[0] != HYDRO_SUITE_ID) {
+        hydro_internal_wipe(packet1, HYDRO_KX_NN_PACKET1BYTES);
+        return -1;
+    }
+    hydro_internal_kx_e_send(state, packet1, HYDRO_INTERNAL_PATTERN_NN, ctx, psk);
+    state->step = HYDRO_INTERNAL_STEP_NN_3;
+
+    return 0;
+}
+
+int
+hydro_kx_nn_2(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_NN_PACKET2BYTES],
+              const uint8_t *packet1, size_t packet1_len, const char ctx[HYDRO_CONTEXTBYTES],
+              const uint8_t psk[HYDRO_KEYBYTES])
+{
+    hydro_session  hs;
+    const uint8_t *in;
+
+    if (pending == NULL || packet2 == NULL || packet1 == NULL || ctx == NULL || psk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (packet1_len != HYDRO_KX_NN_PACKET1BYTES) {
+        return -1;
+    }
+    in = hydro_internal_in(packet1, HYDRO_KX_NN_PACKET1BYTES);
+    if (!hydro_internal_kx_e_receive(&hs, in, HYDRO_INTERNAL_PATTERN_NN, ctx, psk)) {
+        hydro_session_wipe(&hs);
+        hydro_session_pending_wipe(pending);
+        hydro_internal_wipe(packet2, HYDRO_KX_NN_PACKET2BYTES);
+        return -1;
+    }
+    hydro_internal_kx_nk_reply(&hs, pending, packet2, &in[HYDRO_HEADERBYTES]);
+
+    return 0;
+}
+
+int
+hydro_kx_nn_3(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *packet2,
+              size_t packet2_len)
+{
+    return hydro_internal_kx_nk_3(state, pair, packet2, packet2_len, HYDRO_INTERNAL_STEP_NN_3);
 }
