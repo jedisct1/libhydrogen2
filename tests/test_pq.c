@@ -1131,6 +1131,42 @@ test_kx_sessions(void)
     }
 }
 
+/* Bob has several keys, and most of the entries have the header of the right one. */
+static void
+test_kx_server_keyring(kx_step s)
+{
+    static hydro_kx_keypair kps[BAD_KEYPAIRS + 3];
+    const size_t            last       = COUNT(kps) - 1;
+    const size_t            peer_index = s == KK_2_KEYRING ? 0 : no_peer_index;
+    kx_args                 a;
+    size_t                  i;
+
+    if ((steps[s].uses & KP_COUNT) == 0) {
+        return;
+    }
+    memcpy(&kps[0], &mallory, sizeof kps[0]);
+    make_kx_keypair(&kps[1], 'x', hydro_header_key_id(bob.pk));
+    for (i = 0; i < BAD_KEYPAIRS; i++) {
+        make_bad_keypair(&kps[2 + i], &bob, i);
+    }
+    memcpy(&kps[last], &bob, sizeof bob);
+
+    prepare(&a, &first_run, s);
+    a.static_kp = kps;
+    a.kp_count  = last;
+    check_failure(s, &a);
+    a.kp_count = last + 1;
+    CHECK_WORKS(run_step(s, &a));
+    check_completes(s, peer_index);
+
+    prepare(&a, &first_run, s);
+    memcpy(&kps[0], &bob, sizeof bob);
+    a.static_kp = kps;
+    a.kp_count  = last;
+    CHECK_WORKS(run_step(s, &a));
+    check_completes(s, peer_index);
+}
+
 #define PEERS 5
 
 /*
@@ -1175,6 +1211,54 @@ check_miss(const hydro_kx_state *state, const hydro_kx_keypair *client)
     check_not_admitted(&pending, &pending.rx);
 }
 
+static void
+test_kx_client_keyring(void)
+{
+    const uint8_t        *packet1 = first_run.after[KK_1].packet;
+    const hydro_kx_state *state   = &first_run.after[KK_1].state;
+    hydro_kx_state        state2  = *state;
+    hydro_kx_keypair      other;
+    uint8_t               pk[PKBYTES];
+    size_t                i;
+
+    for (i = 0; i < PEERS; i++) {
+        at = (long) i;
+        look_for_peer(packet1, i, alice.pk, NULL);
+        check_completes(KK_2_KEYRING, i);
+    }
+    for (i = 0; i < HYDRO_HEADERBYTES; i++) {
+        at = (long) (10 + i);
+        memcpy(pk, alice.pk, sizeof pk);
+        flip(pk, i);
+        look_for_peer(packet1, 1, pk, alice.pk);
+        check_completes(KK_2_KEYRING, PEERS - 1);
+    }
+
+    /* A miss draws as much as a match. */
+    at = 20;
+    restart_drbg(1);
+    look_for_peer(packet1, 0, alice.pk, NULL);
+    save_rng();
+    restart_drbg(1);
+    look_for_peer(packet1, 0, mallory.pk, NULL);
+    CHECK(is_same_rng());
+    check_miss(state, &alice);
+
+    /* The first entry with the right header is the only one that is used, even if it's a bad one. */
+    at = 21;
+    make_bad_pk(pk, alice.pk, COUNT(bad_suites));
+    look_for_peer(packet1, 1, pk, alice.pk);
+    check_miss(state, &alice);
+    at = 22;
+    make_kx_keypair(&other, 'x', hydro_header_key_id(alice.pk));
+    look_for_peer(packet1, 1, alice.pk, other.pk);
+    check_completes(KK_2_KEYRING, 1);
+    at = 23;
+    look_for_peer(packet1, 1, other.pk, alice.pk);
+    CHECK(out.pending.peer_found == 1 && out.pending.peer_index == 1);
+    CHECK_REJECTED(hydro_kx_kk_3(&state2, &out.pair, out.packet, HYDRO_KX_KK_PACKET2BYTES, &alice));
+}
+
 /* Clients without a key ID can use kk_2, but not a keyring. */
 static void
 test_kx_anonymous_client(void)
@@ -1214,6 +1298,8 @@ static const test_case tests[] = {
     { "kx_wrong_packets", .run_step = test_kx_wrong_packets },
     { "kx_disagreements", .run_step = test_kx_disagreements },
     { "kx_sessions", .run = test_kx_sessions },
+    { "kx_server_keyring", .run_step = test_kx_server_keyring },
+    { "kx_client_keyring", .run = test_kx_client_keyring },
     { "kx_anonymous_client", .run = test_kx_anonymous_client },
 };
 
