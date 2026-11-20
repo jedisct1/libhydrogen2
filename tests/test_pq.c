@@ -33,6 +33,7 @@
 
 static const char    ctx[]         = "test_pq_";
 static const uint8_t bad_suites[]  = { OTHER_SUITE_ID, 0, 0x81 }; /* the last two don't exist */
+static const size_t  no_peer_index = SIZE_MAX;
 
 /* In every handshake, Alice is the Initiator and Bob is the Responder. */
 static hydro_kx_keypair alice;
@@ -190,6 +191,31 @@ seal(hydro_session *tx, bool indexed, uint8_t frame[FRAMEBYTES])
                                            0)) == 0);
 }
 
+static void
+check_traffic(hydro_session *tx, hydro_session *rx)
+{
+    uint8_t frame[FRAMEBYTES];
+    uint8_t m[HELLOBYTES];
+
+    seal(tx, false, frame);
+    CHECK_WORKS(hydro_session_decrypt(rx, m, sizeof m, frame, sizeof frame, NULL, 0));
+    CHECK_AT(memcmp(m, "hello", sizeof m) == 0, at);
+    seal(tx, true, frame);
+    CHECK_WORKS(hydro_session_decrypt_at(rx, m, sizeof m, frame, sizeof frame, MSG_ID, NULL, 0));
+    CHECK_AT(memcmp(m, "hello", sizeof m) == 0, at);
+}
+
+static void
+check_connection(const hydro_session_pair *a, const hydro_session_pair *b)
+{
+    hydro_session_pair a2 = *a;
+    hydro_session_pair b2 = *b;
+
+    CHECK_AT(memcmp(a->binding, b->binding, sizeof a->binding) == 0, at);
+    check_traffic(&a2.tx, &b2.rx);
+    check_traffic(&b2.tx, &a2.rx);
+}
+
 static struct {
     hydro_session_pending pending;
     hydro_session_pair    pair;
@@ -198,6 +224,61 @@ static struct {
     uint64_t              bitmap[2];
     uint8_t               m[HELLOBYTES];
 } adm;
+
+static void
+start_admission(const hydro_session_pending *pending)
+{
+    memset(&adm, FILLER, sizeof adm);
+    memcpy(&adm.pending, pending, sizeof adm.pending);
+    CHECK(hydro_replay_init(&adm.window, adm.bitmap, COUNT(adm.bitmap)) == 0);
+}
+
+static int
+admit(bool indexed, const uint8_t frame[FRAMEBYTES])
+{
+    return indexed ? hydro_session_admit_at(&adm.pending, &adm.pair, &adm.peer_index, &adm.window,
+                                            adm.m, sizeof adm.m, frame, FRAMEBYTES, MSG_ID, NULL, 0)
+                   : hydro_session_admit(&adm.pending, &adm.pair, &adm.peer_index, adm.m,
+                                         sizeof adm.m, frame, FRAMEBYTES, NULL, 0);
+}
+
+static void
+check_not_admitted(const hydro_session_pending *pending, const hydro_session *tx)
+{
+    hydro_session tx2 = *tx;
+    uint8_t       frame[FRAMEBYTES];
+    int           indexed;
+
+    for (indexed = 1; indexed >= 0; indexed--) {
+        seal(&tx2, indexed, frame);
+        start_admission(pending);
+        watch(&adm, sizeof adm);
+        expect_zeros(adm.m, sizeof adm.m);
+        memcpy(expected_memory(&adm.peer_index, sizeof no_peer_index), &no_peer_index,
+               sizeof no_peer_index);
+        CHECK_REJECTED(admit(indexed, frame));
+        unwatch();
+    }
+}
+
+static void
+check_admitted(const hydro_session_pending *pending, const hydro_session_pair *peer,
+               size_t peer_index)
+{
+    hydro_session_pair peer2;
+    uint8_t            frame[FRAMEBYTES];
+    int                indexed;
+
+    for (indexed = 0; indexed < 2; indexed++) {
+        peer2 = *peer;
+        seal(&peer2.tx, indexed, frame);
+        start_admission(pending);
+        CHECK_WORKS(admit(indexed, frame));
+        CHECK_AT(memcmp(adm.m, "hello", sizeof adm.m) == 0, at);
+        CHECK_AT(adm.peer_index == peer_index, at);
+        check_connection(&peer2, &adm.pair);
+    }
+}
 
 static void
 test_kx_keys(void)
@@ -985,6 +1066,136 @@ test_kx_disagreements(kx_step s)
     }
 }
 
+/*
+ * `out` is what a Responder just did with the first packet of the first run.
+ * That packet was already received, so this must be a new session, except in N that has a single packet.
+ */
+static void
+check_completes(kx_step s, size_t peer_index)
+{
+    kx_step    finish;
+    kx_outputs response;
+    kx_args    a;
+
+    for (finish = N_1; finish < KX_STEPS && steps[finish].previous != steps[s].sender; finish++) {
+    }
+    memcpy(&response, &out, sizeof response);
+    if (steps[s].sender == N_1) {
+        CHECK_AT(memcmp(&first_run.after[N_1].session, &response.session,
+                        sizeof response.session) == 0,
+                 at);
+        return;
+    }
+    prepare(&a, &first_run, finish);
+    a.packet = response.packet;
+    CHECK_WORKS(run_step(finish, &a));
+    check_admitted(&response.pending, &out.pair, peer_index);
+    check_not_admitted(&response.pending, &first_run.after[finish].pair.tx);
+}
+
+static void
+test_kx_sessions(void)
+{
+    static const kx_step last_steps[][2] = { { NK_2, NK_3 }, { KK_2, KK_3 }, { XX_4, XX_5 },
+                                             { NN_2, NN_3 } };
+    const kx_run *const  runs[]          = { &run_without_psk, &first_run, &second_run };
+    kx_args              a;
+    size_t               i, j;
+
+    for (i = 0; i < COUNT(runs) - 1; i++) {
+        const kx_outputs *after = runs[i]->after;
+        const kx_outputs *other = runs[i + 1]->after;
+
+        at = (long) (10 * i);
+        CHECK(memcmp(&after[N_1].session, &after[N_2].session, sizeof(hydro_session)) == 0);
+        CHECK(memcmp(&after[N_1].session, &after[N_2_KEYRING].session, sizeof(hydro_session)) == 0);
+        for (j = 0; j < COUNT(last_steps); j++) {
+            const kx_step                reply   = last_steps[j][0];
+            const kx_step                finish  = last_steps[j][1];
+            const hydro_session_pending *pending = &after[reply].pending;
+
+            at = (long) (10 * i + j + 1);
+            check_admitted(pending, &after[finish].pair, reply == KK_2 ? 0 : no_peer_index);
+            check_not_admitted(pending, &other[finish].pair.tx);
+        }
+    }
+    for (j = 0; j < COUNT(last_steps); j++) {
+        const kx_step reply = last_steps[j][0];
+
+        if (steps[reply].previous == NONE) {
+            at = (long) (100 + j);
+            prepare(&a, &first_run, reply);
+            CHECK_WORKS(run_step(reply, &a));
+            check_completes(reply, reply == KK_2 ? 0 : no_peer_index);
+        }
+    }
+}
+
+#define PEERS 5
+
+/*
+ * Bob looks for the client that sent `packet1`. The result is in `out`.
+ * `last_pk` can be NULL.
+ * The keys of the other clients are not valid, and he has to find the right one anyway.
+ */
+static void
+look_for_peer(const uint8_t *packet1, size_t position, const uint8_t pk[PKBYTES],
+              const uint8_t *last_pk)
+{
+    static uint8_t   pks[PEERS * PKBYTES];
+    hydro_kx_keypair stranger;
+    kx_args          a;
+    size_t           i;
+
+    for (i = 0; i < PEERS; i++) {
+        make_kx_keypair(&stranger, (uint8_t) i, (uint32_t) (100 + i));
+        make_bad_pk(&pks[i * PKBYTES], stranger.pk, COUNT(bad_suites));
+    }
+    memcpy(&pks[position * PKBYTES], pk, PKBYTES);
+    if (last_pk != NULL) {
+        memcpy(&pks[(PEERS - 1) * PKBYTES], last_pk, PKBYTES);
+    }
+    prepare(&a, &first_run, KK_2_KEYRING);
+    a.packet     = packet1;
+    a.peer_pk    = pks;
+    a.peer_count = PEERS;
+    CHECK_WORKS(run_step(KK_2_KEYRING, &a));
+}
+
+/* Nobody can use the reply to a client that was not found, not even with the right keys. */
+static void
+check_miss(const hydro_kx_state *state, const hydro_kx_keypair *client)
+{
+    const hydro_session_pending pending = out.pending;
+    hydro_kx_state              state2  = *state;
+
+    CHECK_AT(pending.peer_found == 0 && pending.peer_index == 0, at);
+    CHECK_REJECTED(
+        hydro_kx_kk_3(&state2, &out.pair, out.packet, HYDRO_KX_KK_PACKET2BYTES, client));
+    check_not_admitted(&pending, &pending.rx);
+}
+
+/* Clients without a key ID can use kk_2, but not a keyring. */
+static void
+test_kx_anonymous_client(void)
+{
+    hydro_kx_keypair      anonymous;
+    hydro_kx_state        state;
+    hydro_session_pending pending;
+    hydro_session_pair    pair;
+    uint8_t               packet1[HYDRO_KX_KK_PACKET1BYTES];
+    uint8_t               packet2[HYDRO_KX_KK_PACKET2BYTES];
+
+    memcpy(&anonymous, &alice, sizeof anonymous);
+    hydro_kx_set_key_id(&anonymous, HYDRO_KEY_ID_ANONYMOUS);
+    CHECK_WORKS(hydro_kx_kk_1(&state, packet1, ctx, bob.pk, &anonymous));
+    look_for_peer(packet1, 0, anonymous.pk, NULL);
+    check_miss(&state, &anonymous);
+    CHECK_WORKS(hydro_kx_kk_2(&pending, packet2, packet1, sizeof packet1, ctx, anonymous.pk, &bob));
+    CHECK_WORKS(hydro_kx_kk_3(&state, &pair, packet2, sizeof packet2, &anonymous));
+    check_admitted(&pending, &pair, 0);
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
@@ -1002,6 +1213,8 @@ static const test_case tests[] = {
     { "kx_dishonest_peer", .run_step = test_kx_dishonest_peer },
     { "kx_wrong_packets", .run_step = test_kx_wrong_packets },
     { "kx_disagreements", .run_step = test_kx_disagreements },
+    { "kx_sessions", .run = test_kx_sessions },
+    { "kx_anonymous_client", .run = test_kx_anonymous_client },
 };
 
 static void
