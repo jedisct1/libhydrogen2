@@ -1,5 +1,5 @@
 /*
- * How the KEM behaves: errors and wiping.
+ * How the KEM and the handshakes behave: errors, wiping, order of the steps and keyrings.
  * test_vectors.c checks the bytes they output.
  *
  * This includes the library to act as peers that don't follow the rules.
@@ -38,6 +38,8 @@ static hydro_kx_keypair alice;
 static hydro_kx_keypair bob;
 static hydro_kx_keypair mallory;
 
+static uint8_t psk[HYDRO_KEYBYTES];
+static uint8_t psk2[HYDRO_KEYBYTES]; /* In the run without a psk, for the patterns that need one */
 static uint8_t message[20000];
 
 static long at; /* Printed with the failures that follow */
@@ -358,9 +360,282 @@ test_kem_failures(void)
     unwatch();
 }
 
+typedef enum kx_step {
+    NONE,
+    N_1,
+    N_2,
+    N_2_KEYRING,
+    NK_1,
+    NK_2,
+    NK_2_KEYRING,
+    NK_3,
+    KK_1,
+    KK_2,
+    KK_2_KEYRING,
+    KK_3,
+    XX_1,
+    XX_2,
+    XX_3A,
+    XX_3B,
+    XX_4,
+    XX_5,
+    NN_1,
+    NN_2,
+    NN_3,
+    KX_STEPS
+} kx_step;
+
+/* What a step takes. Everything before PSK is a pointer that can't be NULL. */
+enum {
+    STATE       = 1 << 0,
+    SESSION     = 1 << 1,
+    PAIR        = 1 << 2,
+    PENDING     = 1 << 3,
+    PACKET_OUT  = 1 << 4,
+    PEER_PK_OUT = 1 << 5,
+    PACKET      = 1 << 6,
+    CTX         = 1 << 7,
+    PEER_PK     = 1 << 8,
+    STATIC_KP   = 1 << 9,
+    PSK         = 1 << 10,
+    PEER_COUNT  = 1 << 11,
+    KP_COUNT    = 1 << 12,
+    NEEDS_PSK   = 1 << 13
+};
+
+typedef struct step_info {
+    const char  *name;
+    hydro_role   role;
+    kx_step      previous;   /* Where `state` comes from, or NONE if the step initializes it */
+    kx_step      sender;     /* Where the packet it receives comes from */
+    uint8_t      next;       /* state->step after it */
+    size_t       packet_len;
+    unsigned int uses;
+} step_info;
+
+#define INITIATOR HYDRO_ROLE_INITIATOR
+#define RESPONDER HYDRO_ROLE_RESPONDER
+
+static const step_info steps[KX_STEPS] = {
+    [N_1]          = { "n_1", INITIATOR, NONE, NONE, 0, HYDRO_KX_N_PACKET1BYTES,
+                       SESSION | PACKET_OUT | CTX | PSK | PEER_PK },
+    [N_2]          = { "n_2", RESPONDER, NONE, N_1, 0, 0,
+                       SESSION | PACKET | CTX | PSK | STATIC_KP },
+    [N_2_KEYRING]  = { "n_2_keyring", RESPONDER, NONE, N_1, 0, 0,
+                       SESSION | PACKET | CTX | PSK | STATIC_KP | KP_COUNT },
+    [NK_1]         = { "nk_1", INITIATOR, NONE, NONE, 0x11, HYDRO_KX_NK_PACKET1BYTES,
+                       STATE | PACKET_OUT | CTX | PSK | PEER_PK },
+    [NK_2]         = { "nk_2", RESPONDER, NONE, NK_1, 0, HYDRO_KX_NK_PACKET2BYTES,
+                       PENDING | PACKET_OUT | PACKET | CTX | PSK | STATIC_KP },
+    [NK_2_KEYRING] = { "nk_2_keyring", RESPONDER, NONE, NK_1, 0, HYDRO_KX_NK_PACKET2BYTES,
+                       PENDING | PACKET_OUT | PACKET | CTX | PSK | STATIC_KP | KP_COUNT },
+    [NK_3]         = { "nk_3", INITIATOR, NK_1, NK_2, 0, 0, STATE | PAIR | PACKET },
+    [KK_1]         = { "kk_1", INITIATOR, NONE, NONE, 0x21, HYDRO_KX_KK_PACKET1BYTES,
+                       STATE | PACKET_OUT | CTX | PEER_PK | STATIC_KP },
+    [KK_2]         = { "kk_2", RESPONDER, NONE, KK_1, 0, HYDRO_KX_KK_PACKET2BYTES,
+                       PENDING | PACKET_OUT | PACKET | CTX | PEER_PK | STATIC_KP },
+    [KK_2_KEYRING] = { "kk_2_keyring", RESPONDER, NONE, KK_1, 0, HYDRO_KX_KK_PACKET2BYTES,
+                       PENDING | PACKET_OUT | PACKET | CTX | PEER_PK | STATIC_KP | PEER_COUNT |
+                           KP_COUNT },
+    [KK_3]         = { "kk_3", INITIATOR, KK_1, KK_2, 0, 0, STATE | PAIR | PACKET | STATIC_KP },
+    [XX_1]         = { "xx_1", INITIATOR, NONE, NONE, 0x31, HYDRO_KX_XX_PACKET1BYTES,
+                       STATE | PACKET_OUT | CTX | PSK },
+    [XX_2]         = { "xx_2", RESPONDER, NONE, XX_1, 0x34, HYDRO_KX_XX_PACKET2BYTES,
+                       STATE | PACKET_OUT | PACKET | CTX | PSK | STATIC_KP },
+    [XX_3A]        = { "xx_3a", INITIATOR, XX_1, XX_2, 0x32, 0, STATE | PEER_PK_OUT | PACKET },
+    [XX_3B]        = { "xx_3b", INITIATOR, XX_3A, NONE, 0x33, HYDRO_KX_XX_PACKET3BYTES,
+                       STATE | PACKET_OUT | PEER_PK | STATIC_KP },
+    [XX_4]         = { "xx_4", RESPONDER, XX_2, XX_3B, 0, HYDRO_KX_XX_PACKET4BYTES,
+                       STATE | PENDING | PACKET_OUT | PEER_PK_OUT | PACKET | STATIC_KP },
+    [XX_5]         = { "xx_5", INITIATOR, XX_3B, XX_4, 0, 0, STATE | PAIR | PACKET | STATIC_KP },
+    [NN_1]         = { "nn_1", INITIATOR, NONE, NONE, 0x41, HYDRO_KX_NN_PACKET1BYTES,
+                       STATE | PACKET_OUT | CTX | PSK | NEEDS_PSK },
+    [NN_2]         = { "nn_2", RESPONDER, NONE, NN_1, 0, HYDRO_KX_NN_PACKET2BYTES,
+                       PENDING | PACKET_OUT | PACKET | CTX | PSK | NEEDS_PSK },
+    [NN_3]         = { "nn_3", INITIATOR, NN_1, NN_2, 0, 0, STATE | PAIR | PACKET | NEEDS_PSK }
+};
+
+typedef struct kx_outputs {
+    hydro_kx_state        state;
+    hydro_session         session;
+    hydro_session_pair    pair;
+    hydro_session_pending pending;
+    uint8_t               packet[HYDRO_KX_KK_PACKET1BYTES]; /* The longest one */
+    uint8_t               peer_pk[PKBYTES];
+} kx_outputs;
+
+typedef struct kx_args {
+    hydro_kx_state         *state;
+    hydro_session          *session;
+    hydro_session_pair     *pair;
+    hydro_session_pending  *pending;
+    uint8_t                *packet_out;
+    uint8_t                *peer_pk_out;
+    const uint8_t          *packet;
+    size_t                  packet_len;
+    const char             *ctx;
+    const uint8_t          *psk;
+    const uint8_t          *peer_pk;
+    size_t                  peer_count;
+    const hydro_kx_keypair *static_kp;
+    size_t                  kp_count;
+} kx_args;
+
+typedef struct kx_run {
+    const uint8_t *psk;
+    kx_outputs     after[KX_STEPS];
+} kx_run;
+
+static kx_outputs out;
+static kx_run     first_run;
+static kx_run     second_run;
+static kx_run     run_without_psk;
+
+static int
+run_step(kx_step s, const kx_args *a)
+{
+    switch (s) {
+    case N_1:
+        return hydro_kx_n_1(a->session, a->packet_out, a->ctx, a->psk, a->peer_pk);
+    case N_2:
+        return hydro_kx_n_2(a->session, a->packet, a->packet_len, a->ctx, a->psk, a->static_kp);
+    case N_2_KEYRING:
+        return hydro_kx_n_2_keyring(a->session, a->packet, a->packet_len, a->ctx, a->psk,
+                                    a->static_kp, a->kp_count);
+    case NK_1:
+        return hydro_kx_nk_1(a->state, a->packet_out, a->ctx, a->psk, a->peer_pk);
+    case NK_2:
+        return hydro_kx_nk_2(a->pending, a->packet_out, a->packet, a->packet_len, a->ctx, a->psk,
+                             a->static_kp);
+    case NK_2_KEYRING:
+        return hydro_kx_nk_2_keyring(a->pending, a->packet_out, a->packet, a->packet_len, a->ctx,
+                                     a->psk, a->static_kp, a->kp_count);
+    case NK_3:
+        return hydro_kx_nk_3(a->state, a->pair, a->packet, a->packet_len);
+    case KK_1:
+        return hydro_kx_kk_1(a->state, a->packet_out, a->ctx, a->peer_pk, a->static_kp);
+    case KK_2:
+        return hydro_kx_kk_2(a->pending, a->packet_out, a->packet, a->packet_len, a->ctx,
+                             a->peer_pk, a->static_kp);
+    case KK_2_KEYRING:
+        return hydro_kx_kk_2_keyring(a->pending, a->packet_out, a->packet, a->packet_len, a->ctx,
+                                     a->peer_pk, a->peer_count, a->static_kp, a->kp_count);
+    case KK_3:
+        return hydro_kx_kk_3(a->state, a->pair, a->packet, a->packet_len, a->static_kp);
+    case XX_1:
+        return hydro_kx_xx_1(a->state, a->packet_out, a->ctx, a->psk);
+    case XX_2:
+        return hydro_kx_xx_2(a->state, a->packet_out, a->packet, a->packet_len, a->ctx, a->psk,
+                             a->static_kp);
+    case XX_3A:
+        return hydro_kx_xx_3a(a->state, a->peer_pk_out, a->packet, a->packet_len);
+    case XX_3B:
+        return hydro_kx_xx_3b(a->state, a->packet_out, a->peer_pk, a->static_kp);
+    case XX_4:
+        return hydro_kx_xx_4(a->state, a->pending, a->packet_out, a->peer_pk_out, a->packet,
+                             a->packet_len, a->static_kp);
+    case XX_5:
+        return hydro_kx_xx_5(a->state, a->pair, a->packet, a->packet_len, a->static_kp);
+    case NN_1:
+        return hydro_kx_nn_1(a->state, a->packet_out, a->ctx, a->psk);
+    case NN_2:
+        return hydro_kx_nn_2(a->pending, a->packet_out, a->packet, a->packet_len, a->ctx, a->psk);
+    case NN_3:
+        return hydro_kx_nn_3(a->state, a->pair, a->packet, a->packet_len);
+    default:
+        return 1;
+    }
+}
+
+static void
+prepare(kx_args *a, const kx_run *run, kx_step s)
+{
+    const step_info *info         = &steps[s];
+    const bool       is_initiator = info->role == INITIATOR;
+
+    memset(&out, FILLER, sizeof out);
+    if (info->previous != NONE) {
+        memcpy(&out.state, &run->after[info->previous].state, sizeof out.state);
+    }
+    a->state       = &out.state;
+    a->session     = &out.session;
+    a->pair        = &out.pair;
+    a->pending     = &out.pending;
+    a->packet_out  = out.packet;
+    a->peer_pk_out = out.peer_pk;
+    a->packet      = run->after[info->sender].packet;
+    a->packet_len  = steps[info->sender].packet_len;
+    a->ctx         = ctx;
+    a->psk         = run->psk == NULL && (info->uses & NEEDS_PSK) != 0 ? psk2 : run->psk;
+    a->peer_pk     = is_initiator ? bob.pk : alice.pk;
+    a->peer_count  = 1;
+    a->static_kp   = is_initiator ? &alice : &bob;
+    a->kp_count    = 1;
+}
+
+static void
+play(kx_run *run, const uint8_t *run_psk)
+{
+    kx_args  a;
+    uint8_t *received;
+    kx_step  s;
+
+    run->psk = run_psk;
+    for (s = N_1; s < KX_STEPS; s++) {
+        at = s;
+        prepare(&a, run, s);
+        received = copy_of(a.packet, a.packet_len);
+        a.packet = received;
+        CHECK_WORKS(run_step(s, &a));
+        memcpy(&run->after[s], &out, sizeof out);
+        free(received);
+    }
+}
+
+static void
+copy_outputs(kx_step s, kx_outputs *to, const kx_outputs *from)
+{
+    const unsigned int uses = steps[s].uses;
+
+    if ((uses & STATE) != 0) {
+        memcpy(&to->state, &from->state, sizeof to->state);
+    }
+    if ((uses & SESSION) != 0) {
+        memcpy(&to->session, &from->session, sizeof to->session);
+    }
+    if ((uses & PAIR) != 0) {
+        memcpy(&to->pair, &from->pair, sizeof to->pair);
+    }
+    if ((uses & PENDING) != 0) {
+        memcpy(&to->pending, &from->pending, sizeof to->pending);
+    }
+    if ((uses & PEER_PK_OUT) != 0) {
+        memcpy(to->peer_pk, from->peer_pk, sizeof to->peer_pk);
+    }
+    memcpy(to->packet, from->packet, steps[s].packet_len);
+}
+
+static void
+test_kx_outputs(kx_step s)
+{
+    const kx_outputs *after = &first_run.after[s];
+    const uint8_t     next  = steps[s].next;
+    kx_outputs        written;
+
+    memset(&written, FILLER, sizeof written);
+    copy_outputs(s, &written, after);
+    CHECK(memcmp(&written, after, sizeof written) == 0);
+    if ((steps[s].uses & STATE) != 0) {
+        CHECK(next != 0 ? after->state.step == next
+                        : is_filled(&after->state, 0, sizeof after->state));
+        CHECK(s != XX_3A || is_filled(&after->state.eph_sk, 0, sizeof after->state.eph_sk));
+    }
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
+    void (*run_step)(kx_step s);
 } test_case;
 
 static const test_case tests[] = {
@@ -368,21 +643,32 @@ static const test_case tests[] = {
     { "kx_pk_validate", .run = test_kx_pk_validate },
     { "kem", .run = test_kem },
     { "kem_failures", .run = test_kem_failures },
+    { "kx_outputs", .run_step = test_kx_outputs },
 };
 
 static void
 run_test(const test_case *test)
 {
-    const int before = failures;
+    const kx_step last = test->run != NULL ? N_1 : KX_STEPS - 1;
+    kx_step       s;
+    int           before;
 
-    at = 0;
-    restart_drbg(1);
-    test->run();
-    CHECK(misuse_calls == 0);
-    misuse_calls = 0;
-    unwatch();
-    if (failures > before) {
-        printf("The failures above are in the test \"%s\"\n", test->name);
+    for (s = N_1; s <= last; s++) {
+        before = failures;
+        at     = 0;
+        restart_drbg(1);
+        if (test->run != NULL) {
+            test->run();
+        } else {
+            test->run_step(s);
+        }
+        CHECK(misuse_calls == 0);
+        misuse_calls = 0;
+        unwatch();
+        if (failures > before) {
+            printf("The failures above are in the test \"%s\"", test->name);
+            printf(test->run != NULL ? "\n" : ", for %s\n", steps[s].name);
+        }
     }
 }
 
@@ -394,10 +680,15 @@ main(int argc, char *argv[])
     int                  j;
 
     hydro_random_buf_deterministic(message, sizeof message, seed);
+    hydro_keygen_deterministic(psk, seed);
+    hydro_keygen_deterministic(psk2, message);
     make_kx_keypair(&alice, 'a', 0xa11ce);
     make_kx_keypair(&bob, 'b', 0xb0b);
     make_kx_keypair(&mallory, 'm', 0xbad);
     restart_drbg(0); /* The tests use another seed, or they could make the same sessions again. */
+    play(&first_run, psk);
+    play(&second_run, psk);
+    play(&run_without_psk, NULL);
 
     for (i = 0; i < COUNT(tests); i++) {
         for (j = 1; j < argc && strcmp(argv[j], tests[i].name) != 0; j++) {
