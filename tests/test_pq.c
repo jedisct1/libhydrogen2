@@ -119,6 +119,13 @@ flip(void *mem, size_t offset)
     ((uint8_t *) mem)[offset] ^= (uint8_t) (1 << (offset % 8));
 }
 
+/* The last position is always tried. */
+static size_t
+next_position(size_t i, size_t end, size_t step)
+{
+    return i < end - 1 && end - 1 - i < step ? end - 1 : i + step;
+}
+
 static void
 make_kx_keypair(hydro_kx_keypair *kp, uint8_t n, uint32_t key_id)
 {
@@ -633,6 +640,24 @@ check_failure(kx_step s, const kx_args *a)
     unwatch();
 }
 
+/* `mem` is an argument of the step. A single wrong bit makes it fail. */
+static void
+check_flips(kx_step s, const kx_args *a, const char *name, void *mem, size_t len, size_t step)
+{
+    const int before = failures;
+    size_t    i;
+
+    for (i = 0; i < len; i = next_position(i, len, step)) {
+        at = (long) i;
+        flip(mem, i);
+        check_failure(s, a);
+        flip(mem, i);
+    }
+    if (failures > before) {
+        printf("The failures above are for a wrong bit in the %s\n", name);
+    }
+}
+
 static void
 test_kx_outputs(kx_step s)
 {
@@ -864,6 +889,102 @@ test_kx_dishonest_peer(kx_step s)
     CHECK(pattern != 0 || memcmp(out.peer_pk, mallory.pk, PKBYTES) == 0);
 }
 
+static void
+test_kx_wrong_packets(kx_step s)
+{
+    const kx_run *const runs[] = { &first_run, &second_run, &run_without_psk };
+    const kx_step       sender = steps[s].sender;
+    kx_args             a;
+    uint8_t             packet[sizeof out.packet];
+    kx_step             other;
+    size_t              i;
+
+    if (sender == NONE) {
+        return;
+    }
+    prepare(&a, &first_run, s);
+    memcpy(packet, a.packet, sizeof packet);
+    a.packet = packet;
+    check_flips(s, &a, "header", packet, HYDRO_HEADERBYTES, 1);
+    check_flips(s, &a, "packet", packet, a.packet_len, 11);
+    /* The first ciphertext ends around there, and the key ID of kk_1 is just after it. */
+    check_flips(s, &a, "middle", &packet[CTBYTES - 1],
+                HYDRO_INTERNAL_MIN(a.packet_len - (CTBYTES - 1), 11), 1);
+    check_flips(s, &a, "tag", &packet[a.packet_len - TAGBYTES - 1], TAGBYTES + 1, 1);
+
+    /* Replies to something else, that have the right size. */
+    for (i = 0; steps[s].previous != NONE && i < COUNT(runs); i++) {
+        for (other = N_1; other < KX_STEPS; other++) {
+            if (steps[other].packet_len == a.packet_len &&
+                (i > 0 || steps[other].sender != steps[sender].sender)) {
+                at       = -(long) (100 * i + (size_t) other);
+                a.packet = runs[i]->after[other].packet;
+                check_failure(s, &a);
+            }
+        }
+    }
+}
+
+static void
+test_kx_disagreements(kx_step s)
+{
+    const unsigned int uses   = steps[s].uses;
+    const kx_step      sender = steps[s].sender;
+    kx_args            a, genuine;
+    hydro_kx_keypair   other_kp;
+    char               other_ctx[HYDRO_CONTEXTBYTES];
+    uint8_t            other_psk[HYDRO_KEYBYTES];
+    uint8_t            other_pk[PKBYTES];
+    size_t             i;
+
+    prepare(&genuine, &first_run, s);
+    a = genuine;
+    if (s == KK_2 || s == XX_3B) {
+        memcpy(other_pk, genuine.peer_pk, sizeof other_pk);
+        a.peer_pk = other_pk;
+        check_flips(s, &a, "public key", other_pk, s == KK_2 ? HYDRO_HEADERBYTES : PKBYTES, 1);
+        a = genuine;
+    }
+    if (sender == NONE) {
+        return;
+    }
+    if ((uses & CTX) != 0) {
+        memcpy(other_ctx, ctx, sizeof other_ctx);
+        a.ctx = other_ctx;
+        check_flips(s, &a, "context", other_ctx, sizeof other_ctx, 1);
+        a = genuine;
+    }
+    if ((uses & PSK) != 0) {
+        memcpy(other_psk, psk, sizeof other_psk);
+        a.psk = other_psk;
+        check_flips(s, &a, "PSK", other_psk, sizeof other_psk, 1);
+        if ((uses & NEEDS_PSK) == 0) {
+            at    = -1;
+            a.psk = NULL;
+            check_failure(s, &a);
+        }
+        at       = -2;
+        a.psk    = psk;
+        a.packet = run_without_psk.after[sender].packet;
+        check_failure(s, &a);
+        a = genuine;
+    }
+    /* Bob only says which key he has in xx_2. */
+    if ((uses & STATIC_KP) != 0 && s != XX_2) {
+        a.static_kp = &other_kp;
+        for (i = 1; i < HYDRO_HEADERBYTES; i++) {
+            at = -(long) (10 + i);
+            memcpy(&other_kp, genuine.static_kp, sizeof other_kp);
+            flip(other_kp.pk, i);
+            flip(other_kp.sk.bytes, i);
+            check_failure(s, &a);
+        }
+        at = -3;
+        make_kx_keypair(&other_kp, 'x', hydro_header_key_id(genuine.static_kp->pk));
+        check_failure(s, &a);
+    }
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
@@ -879,6 +1000,8 @@ static const test_case tests[] = {
     { "kx_misuse", .run_step = test_kx_misuse },
     { "kx_bad_keys", .run_step = test_kx_bad_keys },
     { "kx_dishonest_peer", .run_step = test_kx_dishonest_peer },
+    { "kx_wrong_packets", .run_step = test_kx_wrong_packets },
+    { "kx_disagreements", .run_step = test_kx_disagreements },
 };
 
 static void
