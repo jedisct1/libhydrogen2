@@ -818,6 +818,52 @@ test_kx_bad_keys(kx_step s)
     }
 }
 
+/* Authentic packets with a public key that is not valid, or that were made for another pattern. */
+static void
+test_kx_dishonest_peer(kx_step s)
+{
+    const kx_step sender  = steps[s].sender;
+    const uint8_t pattern = patterns[sender];
+    kx_args       a;
+    uint8_t       bad_pk[PKBYTES];
+    size_t        i;
+
+    if (pattern == 0 && s != XX_3A && s != XX_4) {
+        return;
+    }
+    prepare(&a, &first_run, s);
+    /* Ephemeral keys don't have a header. */
+    for (i = pattern != 0 ? COUNT(bad_suites) : 0; sender != N_1 && i < BAD_PKS; i++) {
+        at = (long) i;
+        make_bad_pk(bad_pk, mallory.pk, i);
+        forge_packet(&a, s, pattern, bad_pk);
+        check_failure(s, &a);
+    }
+    for (i = N_1; pattern != 0 && i < KX_STEPS; i++) {
+        if (patterns[i] != 0 && patterns[i] != pattern) {
+            at = (long) (100 + i);
+            forge_packet(&a, s, patterns[i], mallory.pk);
+            check_failure(s, &a);
+        }
+    }
+    /* Another key ID than the one of the psk, with a tag that is right for it. */
+    if (sender == XX_1 || sender == NN_1) {
+        static uint8_t packet[HYDRO_KX_XX_PACKET1BYTES];
+        hydro_session  hs;
+
+        at = 200;
+        memcpy(packet, first_run.after[sender].packet, sizeof packet);
+        flip(packet, 1);
+        hydro_internal_kx_e_start(&hs, pattern, ctx, a.psk, packet);
+        hydro_internal_kx_tag(&hs, &packet[HYDRO_HEADERBYTES + EKBYTES]);
+        a.packet = packet;
+        check_failure(s, &a);
+    }
+    forge_packet(&a, s, pattern, mallory.pk);
+    CHECK_WORKS(run_step(s, &a));
+    CHECK(pattern != 0 || memcmp(out.peer_pk, mallory.pk, PKBYTES) == 0);
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
@@ -832,6 +878,7 @@ static const test_case tests[] = {
     { "kx_outputs", .run_step = test_kx_outputs },
     { "kx_misuse", .run_step = test_kx_misuse },
     { "kx_bad_keys", .run_step = test_kx_bad_keys },
+    { "kx_dishonest_peer", .run_step = test_kx_dishonest_peer },
 };
 
 static void
