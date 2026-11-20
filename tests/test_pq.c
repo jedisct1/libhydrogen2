@@ -29,6 +29,7 @@
 #define COEFFICIENTS 768
 
 #define BAD_LENGTHS(LEN) { 0, (LEN) - 1, (LEN) + 1, SIZE_MAX }
+#define BAD_COUNTS(SIZE) { 0, SIZE_MAX / (SIZE) + 1 }
 
 static const char    ctx[]         = "test_pq_";
 static const uint8_t bad_suites[]  = { OTHER_SUITE_ID, 0, 0x81 }; /* the last two don't exist */
@@ -615,6 +616,23 @@ copy_outputs(kx_step s, kx_outputs *to, const kx_outputs *from)
     memcpy(to->packet, from->packet, steps[s].packet_len);
 }
 
+/* A step that fails after the checks of its arguments draws nothing and wipes the outputs, and `state` too if it can't be used again. */
+static void
+check_failure(kx_step s, const kx_args *a)
+{
+    static const kx_outputs zeros;
+
+    watch(&out, sizeof out);
+    copy_outputs(s, (kx_outputs *) (void *) expected_memory(&out, sizeof out), &zeros);
+    if (s == NK_3 || s == KK_3 || s == XX_3A || s == NN_3) {
+        memcpy(expected_memory(&out.state, sizeof out.state), &out.state, sizeof out.state);
+    }
+    save_rng();
+    CHECK_REJECTED(run_step(s, a));
+    CHECK_AT(is_same_rng(), at);
+    unwatch();
+}
+
 static void
 test_kx_outputs(kx_step s)
 {
@@ -632,6 +650,174 @@ test_kx_outputs(kx_step s)
     }
 }
 
+static void
+test_kx_misuse(kx_step s)
+{
+    const step_info *info              = &steps[s];
+    const size_t     packet_len        = steps[info->sender].packet_len;
+    const size_t     bad_lengths[]     = BAD_LENGTHS(packet_len);
+    const size_t     bad_kp_counts[]   = BAD_COUNTS(sizeof(hydro_kx_keypair));
+    const size_t     bad_peer_counts[] = BAD_COUNTS(PKBYTES);
+    kx_args          a, genuine;
+    uint8_t         *short_packet;
+    unsigned int     which;
+    size_t           i;
+    int              step;
+
+    prepare(&genuine, &first_run, s);
+    watch(&out, sizeof out);
+    for (which = STATE; which <= PSK; which <<= 1) {
+        if ((info->uses & which) == 0 || (which == PSK && (info->uses & NEEDS_PSK) == 0)) {
+            continue;
+        }
+        at            = (long) which;
+        a             = genuine;
+        a.state       = which == STATE ? NULL : a.state;
+        a.session     = which == SESSION ? NULL : a.session;
+        a.pair        = which == PAIR ? NULL : a.pair;
+        a.pending     = which == PENDING ? NULL : a.pending;
+        a.packet_out  = which == PACKET_OUT ? NULL : a.packet_out;
+        a.peer_pk_out = which == PEER_PK_OUT ? NULL : a.peer_pk_out;
+        a.packet      = which == PACKET ? NULL : a.packet;
+        a.ctx         = which == CTX ? NULL : a.ctx;
+        a.peer_pk     = which == PEER_PK ? NULL : a.peer_pk;
+        a.static_kp   = which == STATIC_KP ? NULL : a.static_kp;
+        a.psk         = which == PSK ? NULL : a.psk;
+        CHECK_MISUSE(BAD_ARGUMENT, run_step(s, &a));
+    }
+
+    a            = genuine;
+    short_packet = copy_of(genuine.packet, 1);
+    a.packet     = short_packet;
+    for (i = 0; info->sender != NONE && i < COUNT(bad_lengths); i++) {
+        at           = (long) i;
+        a.packet_len = bad_lengths[i];
+        CHECK_REFUSED(run_step(s, &a));
+    }
+    free(short_packet);
+
+    for (i = 0; i < COUNT(bad_kp_counts); i++) {
+        at = (long) i;
+        a  = genuine;
+        if ((info->uses & KP_COUNT) != 0) {
+            a.kp_count = bad_kp_counts[i];
+            CHECK_MISUSE(BAD_ARGUMENT, run_step(s, &a));
+            a.kp_count = 1;
+        }
+        if ((info->uses & PEER_COUNT) != 0) {
+            a.peer_count = bad_peer_counts[i];
+            CHECK_MISUSE(BAD_ARGUMENT, run_step(s, &a));
+        }
+    }
+    unwatch();
+
+    for (step = 0; info->previous != NONE && step < 256; step++) {
+        if (step != steps[info->previous].next) {
+            at             = step;
+            out.state.step = (uint8_t) step;
+            watch(&out, sizeof out);
+            CHECK_MISUSE(BAD_STATE, run_step(s, &genuine));
+            unwatch();
+        }
+    }
+}
+
+static const uint8_t patterns[KX_STEPS] = { [N_1]  = HYDRO_INTERNAL_PATTERN_N,
+                                            [NK_1] = HYDRO_INTERNAL_PATTERN_NK,
+                                            [KK_1] = HYDRO_INTERNAL_PATTERN_KK,
+                                            [XX_1] = HYDRO_INTERNAL_PATTERN_XX,
+                                            [NN_1] = HYDRO_INTERNAL_PATTERN_NN };
+
+/*
+ * Replaces the packet that a step receives.
+ * The new one comes from a peer that uses the right keys, but doesn't check anything.
+ * `pk` is the public key it sends: a static one in xx_2 and xx_3b, an ephemeral one in first packets.
+ */
+static void
+forge_packet(kx_args *a, kx_step s, uint8_t pattern, const uint8_t pk[PKBYTES])
+{
+    static uint8_t packet[sizeof out.packet];
+    const kx_step  sender = steps[s].sender;
+    const uint8_t *e_ek   = &pk[HYDRO_HEADERBYTES];
+    hydro_session  hs;
+    size_t         len = HYDRO_KEM_PACKETBYTES;
+
+    if (sender == XX_1 || sender == NN_1) {
+        hydro_internal_kx_psk_header(packet, a->psk);
+        memcpy(&packet[HYDRO_HEADERBYTES], e_ek, EKBYTES);
+        hydro_internal_kx_e_start(&hs, pattern, ctx, a->psk, packet);
+        hydro_internal_kx_tag(&hs, &packet[HYDRO_HEADERBYTES + EKBYTES]);
+    } else if (sender == XX_2) {
+        const uint8_t *packet1 = first_run.after[XX_1].packet;
+
+        hydro_internal_kx_e_start(&hs, HYDRO_INTERNAL_PATTERN_XX, ctx, psk, packet1);
+        hydro_internal_kx_tag(&hs, packet);
+        hydro_internal_kx_encaps_ephemeral(&hs, packet, &packet1[HYDRO_HEADERBYTES]);
+        memcpy(&packet[CTBYTES], pk, PKBYTES);
+        hydro_internal_kx_encrypt(&hs, &packet[CTBYTES], PKBYTES);
+    } else if (sender == XX_3B) {
+        hs = first_run.after[XX_3A].state.hs;
+        hydro_internal_kx_encaps_static(&hs, packet, bob.pk);
+        memcpy(&packet[CTBYTES], pk, PKBYTES);
+        hydro_internal_kx_encrypt(&hs, &packet[CTBYTES], PKBYTES);
+    } else {
+        hydro_internal_kx_initiate(&hs, packet, pattern, ctx, a->psk, a->static_kp->pk);
+        if (sender == KK_1) {
+            memcpy(&packet[len], &alice.pk[1], HYDRO_INTERNAL_KEYIDBYTES);
+            len += HYDRO_INTERNAL_KEYIDBYTES;
+        }
+        if (sender != N_1) {
+            memcpy(&packet[len], e_ek, EKBYTES);
+            len += EKBYTES;
+        }
+        hydro_internal_kx_encrypt(&hs, &packet[HYDRO_KEM_PACKETBYTES], len - HYDRO_KEM_PACKETBYTES);
+    }
+    a->packet = packet;
+}
+
+/* A step refuses the bad keys of its own application, even if the other side has the same ones. */
+static void
+test_kx_bad_keys(kx_step s)
+{
+    const unsigned int uses    = steps[s].uses;
+    const uint8_t      pattern = patterns[steps[s].sender];
+    kx_args            a, genuine;
+    hydro_kx_keypair   bad_kp;
+    uint8_t            bad_pk[PKBYTES];
+    uint8_t            bad_psk[HYDRO_KEYBYTES];
+    size_t             i;
+
+    prepare(&genuine, &first_run, s);
+    a     = genuine;
+    a.psk = bad_psk;
+    memcpy(bad_psk, psk, sizeof bad_psk);
+    for (i = 0; (uses & PSK) != 0 && i < COUNT(bad_suites); i++) {
+        at         = (long) i;
+        bad_psk[0] = bad_suites[i];
+        if (pattern != 0) {
+            forge_packet(&a, s, pattern, mallory.pk);
+        }
+        check_failure(s, &a);
+    }
+    a         = genuine;
+    a.peer_pk = bad_pk;
+    for (i = 0; (uses & PEER_PK) != 0 && s != KK_2_KEYRING && i < BAD_PKS; i++) {
+        at = (long) (100 + i);
+        make_bad_pk(bad_pk, genuine.peer_pk, i);
+        check_failure(s, &a);
+    }
+    a           = genuine;
+    a.static_kp = &bad_kp;
+    for (i = 0; (uses & STATIC_KP) != 0 && i < BAD_KEYPAIRS; i++) {
+        at = (long) (200 + i);
+        make_bad_keypair(&bad_kp, genuine.static_kp, i);
+        if (pattern != 0) {
+            forge_packet(&a, s, pattern, mallory.pk);
+        }
+        check_failure(s, &a);
+    }
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
@@ -644,6 +830,8 @@ static const test_case tests[] = {
     { "kem", .run = test_kem },
     { "kem_failures", .run = test_kem_failures },
     { "kx_outputs", .run_step = test_kx_outputs },
+    { "kx_misuse", .run_step = test_kx_misuse },
+    { "kx_bad_keys", .run_step = test_kx_bad_keys },
 };
 
 static void
