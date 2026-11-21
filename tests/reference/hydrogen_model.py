@@ -282,6 +282,7 @@ MODE_EXPLICIT_NONCE = 0x04
 MODE_SPLIT_I2R = 0x05
 MODE_SPLIT_R2I = 0x06
 MODE_KEM = 0x07
+MODE_KX = 0x08
 MODE_SECRETBOX = 0x09
 MODE_HASH_UNKEYED = 0x0A
 MODE_HASH_KEYED = 0x0B
@@ -778,6 +779,319 @@ def hydro_kem_decaps(packet, ctx, kp):
     require(packet[:5] == kp.pk[:5], "key header mismatch")
     ct = packet[5:]
     return _kem_session(decaps(kp.sk, ct), kp.pk, ctx, ct)
+
+
+PATTERN_N = 0x01
+PATTERN_NK = 0x02
+PATTERN_KK = 0x03
+PATTERN_XX = 0x04
+PATTERN_NN = 0x05
+
+
+class KxState:
+    def __init__(self, hs, eph_sk, step):
+        self.hs = hs
+        self.eph_sk = eph_sk
+        self.step = step
+        self.peer_pk_hash = None
+
+    def expect(self, step):
+        require(self.step == step, "handshake step out of order")
+
+
+def _handshake(pattern, ctx, responder_pk=None):
+    block = bytes([SUITE_ID, MODE_KX, pattern]) + check_ctx(ctx)
+    hs = Session(b"", block, False)
+    if responder_pk is not None:
+        hydro_session_absorb(hs, mlkem_h(responder_pk))
+    return hs
+
+
+def _rekey(hs, is_keyed):
+    okm = hydro_session_squeeze(hs, 64)
+    hs.deck = Session(okm[:32], okm[32:], is_keyed).deck
+    hs.is_keyed = is_keyed
+
+
+def mix_psk(hs, psk):
+    if psk is None:
+        hydro_session_absorb(hs, bytes(38))
+    else:
+        check_suite(psk)
+        hydro_session_absorb(hs, b"\x01" + psk)
+    _rekey(hs, psk is not None)
+
+
+def mix_kem(hs, pk_digest, ct, ss):
+    hydro_session_absorb(hs, pk_digest)
+    hydro_session_absorb(hs, ct)
+    hydro_session_absorb(hs, ss)
+    _rekey(hs, True)
+
+
+def emit_tag(hs):
+    return hs.deck.duplex(b"", TRAILER_AD_ONLY, TAG_LEN)
+
+
+def check_tag(hs, tag):
+    require(emit_tag(hs) == tag, "handshake tag")
+
+
+def hydro_kx_n_1(rng, ctx, psk, peer_static_pk):
+    hydro_kx_pk_validate(peer_static_pk)
+    hs = _handshake(PATTERN_N, ctx, peer_static_pk)
+    hydro_session_absorb(hs, peer_static_pk[:5])
+    mix_psk(hs, psk)
+    ct, ss = encaps(rng, peer_static_pk[5:])
+    mix_kem(hs, mlkem_h(peer_static_pk), ct, ss)
+    packet1 = peer_static_pk[:5] + ct + emit_tag(hs)
+    return hydro_session_split(hs, ROLE_INITIATOR).tx, packet1
+
+
+def hydro_kx_n_2(packet1, ctx, psk, static_kp):
+    require(len(packet1) == 1093 + TAG_LEN, "packet length")
+    check_keypair(static_kp)
+    require(packet1[:5] == static_kp.pk[:5], "key header mismatch")
+    hs = _handshake(PATTERN_N, ctx, static_kp.pk)
+    hydro_session_absorb(hs, packet1[:5])
+    mix_psk(hs, psk)
+    ct = packet1[5:1093]
+    mix_kem(hs, mlkem_h(static_kp.pk), ct, decaps(static_kp.sk, ct))
+    check_tag(hs, packet1[1093:])
+    return hydro_session_split(hs, ROLE_RESPONDER).rx
+
+
+def hydro_kx_nk_1(rng, ctx, psk, peer_static_pk):
+    hydro_kx_pk_validate(peer_static_pk)
+    hs = _handshake(PATTERN_NK, ctx, peer_static_pk)
+    hydro_session_absorb(hs, peer_static_pk[:5])
+    mix_psk(hs, psk)
+    ct, ss = encaps(rng, peer_static_pk[5:])
+    mix_kem(hs, mlkem_h(peer_static_pk), ct, ss)
+    e_i = hydro_kx_keygen(rng)
+    packet1 = peer_static_pk[:5] + ct + hydro_session_encrypt(hs, e_i.pk[5:], b"")
+    return KxState(hs, e_i.sk, 0x11), packet1
+
+
+def hydro_kx_nk_2(rng, packet1, ctx, psk, static_kp):
+    require(len(packet1) == 2277 + TAG_LEN, "packet length")
+    check_keypair(static_kp)
+    require(packet1[:5] == static_kp.pk[:5], "key header mismatch")
+    hs = _handshake(PATTERN_NK, ctx, static_kp.pk)
+    hydro_session_absorb(hs, packet1[:5])
+    mix_psk(hs, psk)
+    ct = packet1[5:1093]
+    mix_kem(hs, mlkem_h(static_kp.pk), ct, decaps(static_kp.sk, ct))
+    e_i_ek = hydro_session_decrypt(hs, packet1[1093:], b"")
+    require(mlkem_modulus_ok(e_i_ek), "modulus check")
+    ct_ei, ss_ei = encaps(rng, e_i_ek)
+    mix_kem(hs, mlkem_h(e_i_ek), ct_ei, ss_ei)
+    packet2 = ct_ei + emit_tag(hs)
+    return hydro_session_split_pending(hs, ROLE_RESPONDER), packet2
+
+
+def _receive_ct_ei(state, ct_ei):
+    """Works on a copy, because a rejected Packet 2 must not change the state."""
+    e_i = hydro_kx_sk_to_keypair(state.eph_sk)
+    hs = copy.deepcopy(state.hs)
+    mix_kem(hs, mlkem_h(e_i.pk[5:]), ct_ei, decaps(e_i.sk, ct_ei))
+    return hs
+
+
+def _nk_3(state, packet2, step):
+    """NK and NN end with the same Packet 2."""
+    state.expect(step)
+    require(len(packet2) == 1088 + TAG_LEN, "packet length")
+    hs = _receive_ct_ei(state, packet2[:1088])
+    check_tag(hs, packet2[1088:])
+    state.step = 0
+    return hydro_session_split(hs, ROLE_INITIATOR)
+
+
+def hydro_kx_nk_3(state, packet2):
+    return _nk_3(state, packet2, 0x11)
+
+
+def hydro_kx_kk_1(rng, ctx, peer_static_pk, static_kp):
+    hydro_kx_pk_validate(peer_static_pk)
+    check_keypair(static_kp)
+    hs = _handshake(PATTERN_KK, ctx, peer_static_pk)
+    hydro_session_absorb(hs, peer_static_pk[:5])
+    ct, ss = encaps(rng, peer_static_pk[5:])
+    mix_kem(hs, mlkem_h(peer_static_pk), ct, ss)
+    e_i = hydro_kx_keygen(rng)
+    payload = static_kp.pk[1:5] + e_i.pk[5:]
+    packet1 = peer_static_pk[:5] + ct + hydro_session_encrypt(hs, payload, b"")
+    hydro_session_absorb(hs, mlkem_h(static_kp.pk))
+    return KxState(hs, e_i.sk, 0x21), packet1
+
+
+def _kk_2(rng, packet1, ctx, static_kp, resolve):
+    require(len(packet1) == 2281 + TAG_LEN, "packet length")
+    check_keypair(static_kp)
+    require(packet1[:5] == static_kp.pk[:5], "key header mismatch")
+    hs = _handshake(PATTERN_KK, ctx, static_kp.pk)
+    hydro_session_absorb(hs, packet1[:5])
+    ct = packet1[5:1093]
+    mix_kem(hs, mlkem_h(static_kp.pk), ct, decaps(static_kp.sk, ct))
+    payload = hydro_session_decrypt(hs, packet1[1093:], b"")
+    s_i_key_id, e_i_ek = int.from_bytes(payload[:4], "little"), payload[4:]
+    require(mlkem_modulus_ok(e_i_ek), "modulus check")
+    target_pk, peer_found, peer_index = resolve(s_i_key_id)
+    hydro_session_absorb(hs, mlkem_h(target_pk))
+    ct_ei, ss_ei = encaps(rng, e_i_ek)
+    mix_kem(hs, mlkem_h(e_i_ek), ct_ei, ss_ei)
+    ct_si, ss_si = encaps(rng, target_pk[5:])
+    mix_kem(hs, mlkem_h(target_pk), ct_si, ss_si)
+    packet2 = ct_ei + ct_si + emit_tag(hs)
+    pair = hydro_session_split(hs, ROLE_RESPONDER)
+    return SessionPending(pair, peer_found, peer_index), packet2
+
+
+def hydro_kx_kk_2(rng, packet1, ctx, peer_static_pk, static_kp):
+    def resolve(s_i_key_id):
+        hydro_kx_pk_validate(peer_static_pk)
+        require(hydro_header_key_id(peer_static_pk) == s_i_key_id, "unexpected peer")
+        return peer_static_pk, True, 0
+
+    return _kk_2(rng, packet1, ctx, static_kp, resolve)
+
+
+def hydro_kx_kk_2_keyring(rng, packet1, ctx, peer_pks, static_kp):
+    """An unknown peer gets an answer too, made with a key that nobody has."""
+
+    def resolve(s_i_key_id):
+        dummy_kp = hydro_kx_set_key_id(hydro_kx_keygen(rng), s_i_key_id)
+        for index, pk in enumerate(peer_pks):
+            if s_i_key_id != 0 and pk[:5] == header(s_i_key_id):
+                if mlkem_modulus_ok(pk[5:]):
+                    return pk, True, index
+                break
+        return dummy_kp.pk, False, 0
+
+    return _kk_2(rng, packet1, ctx, static_kp, resolve)
+
+
+def hydro_kx_kk_3(state, packet2, static_kp):
+    state.expect(0x21)
+    require(len(packet2) == 2176 + TAG_LEN, "packet length")
+    check_keypair(static_kp)
+    hs = _receive_ct_ei(state, packet2[:1088])
+    ct_si = packet2[1088:2176]
+    mix_kem(hs, mlkem_h(static_kp.pk), ct_si, decaps(static_kp.sk, ct_si))
+    check_tag(hs, packet2[2176:])
+    state.step = 0
+    return hydro_session_split(hs, ROLE_INITIATOR)
+
+
+def hydro_kx_xx_1(rng, ctx, psk):
+    hs = _handshake(PATTERN_XX, ctx)
+    packet_header = header(KEY_ID_ANONYMOUS) if psk is None else psk[:5]
+    hydro_session_absorb(hs, packet_header)
+    mix_psk(hs, psk)
+    e_i = hydro_kx_keygen(rng)
+    hydro_session_absorb(hs, e_i.pk[5:])
+    packet1 = packet_header + e_i.pk[5:] + emit_tag(hs)
+    return KxState(hs, e_i.sk, 0x31), packet1
+
+
+def hydro_kx_xx_2(rng, packet1, ctx, psk, static_kp):
+    require(len(packet1) == 1189 + TAG_LEN, "packet length")
+    check_keypair(static_kp)
+    require(packet1[:5] == (header(KEY_ID_ANONYMOUS) if psk is None else psk[:5]), "PSK header")
+    e_i_ek = packet1[5:1189]
+    require(mlkem_modulus_ok(e_i_ek), "modulus check")
+    hs = _handshake(PATTERN_XX, ctx)
+    hydro_session_absorb(hs, packet1[:5])
+    mix_psk(hs, psk)
+    hydro_session_absorb(hs, e_i_ek)
+    check_tag(hs, packet1[1189:])
+    ct_ei, ss_ei = encaps(rng, e_i_ek)
+    mix_kem(hs, mlkem_h(e_i_ek), ct_ei, ss_ei)
+    packet2 = ct_ei + hydro_session_encrypt(hs, static_kp.pk, b"")
+    return KxState(hs, None, 0x34), packet2
+
+
+def hydro_kx_xx_3a(state, packet2):
+    state.expect(0x31)
+    require(len(packet2) == 2277 + TAG_LEN, "packet length")
+    hs = _receive_ct_ei(state, packet2[:1088])
+    peer_pk = hydro_session_decrypt(hs, packet2[1088:], b"")
+    hydro_kx_pk_validate(peer_pk)
+    state.hs = hs
+    state.peer_pk_hash = mlkem_h(peer_pk)
+    state.step = 0x32
+    return peer_pk
+
+
+def hydro_kx_xx_3b(rng, state, peer_pk, static_kp):
+    state.expect(0x32)
+    require(mlkem_h(peer_pk) == state.peer_pk_hash, "peer key changed")
+    check_keypair(static_kp)
+    ct_sr, ss_sr = encaps(rng, peer_pk[5:])
+    mix_kem(state.hs, mlkem_h(peer_pk), ct_sr, ss_sr)
+    packet3 = ct_sr + hydro_session_encrypt(state.hs, static_kp.pk, b"")
+    state.step = 0x33
+    return packet3
+
+
+def hydro_kx_xx_4(rng, state, packet3, static_kp):
+    state.expect(0x34)
+    require(len(packet3) == 2277 + TAG_LEN, "packet length")
+    check_keypair(static_kp)
+    hs, ct_sr = state.hs, packet3[:1088]
+    mix_kem(hs, mlkem_h(static_kp.pk), ct_sr, decaps(static_kp.sk, ct_sr))
+    peer_pk = hydro_session_decrypt(hs, packet3[1088:], b"")
+    hydro_kx_pk_validate(peer_pk)
+    ct_si, ss_si = encaps(rng, peer_pk[5:])
+    mix_kem(hs, mlkem_h(peer_pk), ct_si, ss_si)
+    packet4 = ct_si + emit_tag(hs)
+    state.step = 0
+    return hydro_session_split_pending(hs, ROLE_RESPONDER), packet4, peer_pk
+
+
+def hydro_kx_xx_5(state, packet4, static_kp):
+    state.expect(0x33)
+    require(len(packet4) == 1088 + TAG_LEN, "packet length")
+    check_keypair(static_kp)
+    hs, ct_si = state.hs, packet4[:1088]
+    mix_kem(hs, mlkem_h(static_kp.pk), ct_si, decaps(static_kp.sk, ct_si))
+    check_tag(hs, packet4[1088:])
+    state.step = 0
+    return hydro_session_split(hs, ROLE_INITIATOR)
+
+
+def hydro_kx_nn_1(rng, ctx, psk):
+    """Packet 1 has the layout of the one of XX, and Packet 2 of the one of NK."""
+    require(psk is not None, "NN needs a psk")
+    hs = _handshake(PATTERN_NN, ctx)
+    hydro_session_absorb(hs, psk[:5])
+    mix_psk(hs, psk)
+    e_i = hydro_kx_keygen(rng)
+    hydro_session_absorb(hs, e_i.pk[5:])
+    packet1 = psk[:5] + e_i.pk[5:] + emit_tag(hs)
+    return KxState(hs, e_i.sk, 0x41), packet1
+
+
+def hydro_kx_nn_2(rng, packet1, ctx, psk):
+    require(len(packet1) == 1189 + TAG_LEN, "packet length")
+    require(psk is not None, "NN needs a psk")
+    require(packet1[:5] == psk[:5], "PSK header")
+    e_i_ek = packet1[5:1189]
+    require(mlkem_modulus_ok(e_i_ek), "modulus check")
+    hs = _handshake(PATTERN_NN, ctx)
+    hydro_session_absorb(hs, packet1[:5])
+    mix_psk(hs, psk)
+    hydro_session_absorb(hs, e_i_ek)
+    check_tag(hs, packet1[1189:])
+    ct_ei, ss_ei = encaps(rng, e_i_ek)
+    mix_kem(hs, mlkem_h(e_i_ek), ct_ei, ss_ei)
+    packet2 = ct_ei + emit_tag(hs)
+    return hydro_session_split_pending(hs, ROLE_RESPONDER), packet2
+
+
+def hydro_kx_nn_3(state, packet2):
+    return _nk_3(state, packet2, 0x41)
 
 
 PWHASH_CTX = b"hydro_pw"
