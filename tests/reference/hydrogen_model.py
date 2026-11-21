@@ -103,6 +103,11 @@ TRAILER_FINAL = 0b111
 TRAILER_TAG = 0b1101
 TRAILER_MESSAGE = 0b1110
 TRAILER_SPLIT = 0b1111
+TRAILER_MLKEM_XOF = 0x10
+TRAILER_MLKEM_PRF = 0x11
+TRAILER_MLKEM_H = 0x12
+TRAILER_MLKEM_G = 0x13
+TRAILER_MLKEM_J = 0x14
 
 
 def append_bit(e, bit):
@@ -276,6 +281,7 @@ MODE_AUTO_NONCE = 0x03
 MODE_EXPLICIT_NONCE = 0x04
 MODE_SPLIT_I2R = 0x05
 MODE_SPLIT_R2I = 0x06
+MODE_KEM = 0x07
 MODE_SECRETBOX = 0x09
 MODE_HASH_UNKEYED = 0x0A
 MODE_HASH_KEYED = 0x0B
@@ -521,6 +527,257 @@ def hydro_random_buf_deterministic(out_len, seed):
     assert len(seed) == 32
     st = Session(seed, bytes([SUITE_ID]) + b"hydrdet_", True)
     return hydro_session_squeeze(st, out_len)
+
+
+Q = 3329
+MLKEM_K = 3
+MLKEM_DU = 10
+MLKEM_DV = 4
+
+
+def _bit_reverse7(n):
+    return int(format(n, "07b")[::-1], 2)
+
+
+ZETAS = tuple(pow(17, _bit_reverse7(i), Q) for i in range(128))
+GAMMAS = tuple(pow(17, 2 * _bit_reverse7(i) + 1, Q) for i in range(128))
+
+
+def ntt(f):
+    f = list(f)
+    i = 1
+    length = 128
+    while length >= 2:
+        for start in range(0, 256, 2 * length):
+            zeta = ZETAS[i]
+            i += 1
+            for j in range(start, start + length):
+                t = zeta * f[j + length] % Q
+                f[j + length] = (f[j] - t) % Q
+                f[j] = (f[j] + t) % Q
+        length //= 2
+    return f
+
+
+def ntt_inverse(f):
+    f = list(f)
+    i = 127
+    length = 2
+    while length <= 128:
+        for start in range(0, 256, 2 * length):
+            zeta = ZETAS[i]
+            i -= 1
+            for j in range(start, start + length):
+                t = f[j]
+                f[j] = (t + f[j + length]) % Q
+                f[j + length] = zeta * (f[j + length] - t) % Q
+        length *= 2
+    return [x * 3303 % Q for x in f]
+
+
+def multiply_ntts(f, g):
+    out = []
+    for i in range(128):
+        a0, a1 = f[2 * i], f[2 * i + 1]
+        b0, b1 = g[2 * i], g[2 * i + 1]
+        out.append((a0 * b0 + a1 * b1 % Q * GAMMAS[i]) % Q)
+        out.append((a0 * b1 + a1 * b0) % Q)
+    return out
+
+
+def poly_add(f, g):
+    return [(a + b) % Q for a, b in zip(f, g)]
+
+
+def inner_product(u, v):
+    total = [0] * 256
+    for f, g in zip(u, v):
+        total = poly_add(total, multiply_ntts(f, g))
+    return total
+
+
+def byte_encode(d, f):
+    packed = 0
+    for i, x in enumerate(f):
+        packed |= x << (d * i)
+    return packed.to_bytes(32 * d, "little")
+
+
+def byte_decode(d, data):
+    assert len(data) == 32 * d
+    packed = int.from_bytes(data, "little")
+    modulus = Q if d == 12 else 1 << d
+    return [(packed >> (d * i) & ((1 << d) - 1)) % modulus for i in range(256)]
+
+
+def compress(d, f):
+    return [((x << d) + Q // 2) // Q % (1 << d) for x in f]
+
+
+def decompress(d, f):
+    return [(y * Q + (1 << (d - 1))) >> d for y in f]
+
+
+def sample_ntt(rho, j, i):
+    deck = FlightDeck()
+    deck.duplex(rho + bytes([j, i]), TRAILER_MLKEM_XOF)
+    out = []
+    while len(out) < 256:
+        c0, c1, c2 = deck.squeeze(3)
+        d1 = c0 + 256 * (c1 % 16)
+        d2 = c1 // 16 + 16 * c2
+        if d1 < Q:
+            out.append(d1)
+        if d2 < Q and len(out) < 256:
+            out.append(d2)
+    return out
+
+
+def sample_poly_cbd2(data):
+    bits = int.from_bytes(data, "little")
+    out = []
+    for i in range(256):
+        nibble = bits >> (4 * i)
+        x = (nibble & 1) + (nibble >> 1 & 1)
+        y = (nibble >> 2 & 1) + (nibble >> 3 & 1)
+        out.append((x - y) % Q)
+    return out
+
+
+def _sample_matrix(rho):
+    """In FIPS 203, the column comes before the row in the input of the XOF."""
+    return [[sample_ntt(rho, j, i) for j in range(MLKEM_K)] for i in range(MLKEM_K)]
+
+
+def mlkem_prf(sigma, n):
+    return flightdeck(sigma, bytes([n]), TRAILER_MLKEM_PRF, 128)
+
+
+def mlkem_h(data):
+    return flightdeck(b"", data, TRAILER_MLKEM_H, 32)
+
+
+def mlkem_g(data):
+    return flightdeck(b"", data, TRAILER_MLKEM_G, 64)
+
+
+def mlkem_keygen_internal(d):
+    """Returns ek and the encoded K-PKE decryption key."""
+    seed = mlkem_g(d + bytes([MLKEM_K]))
+    rho, sigma = seed[:32], seed[32:]
+    a = _sample_matrix(rho)
+    s = [ntt(sample_poly_cbd2(mlkem_prf(sigma, n))) for n in range(MLKEM_K)]
+    e = [ntt(sample_poly_cbd2(mlkem_prf(sigma, MLKEM_K + n))) for n in range(MLKEM_K)]
+    t = [poly_add(inner_product(a[i], s), e[i]) for i in range(MLKEM_K)]
+    ek = b"".join(byte_encode(12, f) for f in t) + rho
+    return ek, b"".join(byte_encode(12, f) for f in s)
+
+
+def kpke_encrypt(ek, m, r):
+    t = [byte_decode(12, ek[384 * i:384 * (i + 1)]) for i in range(MLKEM_K)]
+    a = _sample_matrix(ek[384 * MLKEM_K:])
+    y = [ntt(sample_poly_cbd2(mlkem_prf(r, n))) for n in range(MLKEM_K)]
+    e1 = [sample_poly_cbd2(mlkem_prf(r, MLKEM_K + n)) for n in range(MLKEM_K)]
+    e2 = sample_poly_cbd2(mlkem_prf(r, 2 * MLKEM_K))
+    ct = b""
+    for i in range(MLKEM_K):
+        column = [a[j][i] for j in range(MLKEM_K)]
+        u = poly_add(ntt_inverse(inner_product(column, y)), e1[i])
+        ct += byte_encode(MLKEM_DU, compress(MLKEM_DU, u))
+    mu = decompress(1, byte_decode(1, m))
+    v = poly_add(poly_add(ntt_inverse(inner_product(t, y)), e2), mu)
+    return ct + byte_encode(MLKEM_DV, compress(MLKEM_DV, v))
+
+
+def kpke_decrypt(dk_pke, ct):
+    size = 32 * MLKEM_DU
+    u = [
+        decompress(MLKEM_DU, byte_decode(MLKEM_DU, ct[size * i:size * (i + 1)]))
+        for i in range(MLKEM_K)
+    ]
+    v = decompress(MLKEM_DV, byte_decode(MLKEM_DV, ct[size * MLKEM_K:]))
+    s = [byte_decode(12, dk_pke[384 * i:384 * (i + 1)]) for i in range(MLKEM_K)]
+    su = ntt_inverse(inner_product(s, [ntt(f) for f in u]))
+    return byte_encode(1, compress(1, [(a - b) % Q for a, b in zip(v, su)]))
+
+
+def mlkem_encaps_internal(ek, m):
+    kr = mlkem_g(m + mlkem_h(ek))
+    return kpke_encrypt(ek, m, kr[32:]), kr[:32]
+
+
+def mlkem_decaps_internal(ek, dk_pke, z, ct):
+    m = kpke_decrypt(dk_pke, ct)
+    kr = mlkem_g(m + mlkem_h(ek))
+    if kpke_encrypt(ek, m, kr[32:]) == ct:
+        return kr[:32]
+    return flightdeck(z, ct, TRAILER_MLKEM_J, 32)
+
+
+def mlkem_modulus_ok(ek):
+    parts = [ek[384 * i:384 * (i + 1)] for i in range(MLKEM_K)]
+    return all(byte_encode(12, byte_decode(12, part)) == part for part in parts)
+
+
+KxKeypair = namedtuple("KxKeypair", "pk sk")
+KX_PUBLICKEYBYTES = 1189
+
+
+def hydro_kx_sk_to_keypair(sk):
+    check_suite(sk)
+    ek, _ = mlkem_keygen_internal(sk[5:37])
+    return KxKeypair(sk[:5] + ek, sk)
+
+
+def hydro_kx_keygen_deterministic(seed):
+    return hydro_kx_sk_to_keypair(_expand_seed(seed, b"kx_kgen_", b"kx_kid__", 64))
+
+
+def hydro_kx_keygen(rng):
+    return hydro_kx_keygen_deterministic(rng.buf(32))
+
+
+def hydro_kx_set_key_id(kp, key_id):
+    return KxKeypair(header(key_id) + kp.pk[5:], header(key_id) + kp.sk[5:])
+
+
+def hydro_kx_pk_validate(pk):
+    require(len(pk) == KX_PUBLICKEYBYTES, "public key length")
+    check_suite(pk)
+    require(mlkem_modulus_ok(pk[5:]), "modulus check")
+
+
+def check_keypair(kp):
+    require(kp.pk[:5] == kp.sk[:5], "keypair headers differ")
+    hydro_kx_pk_validate(kp.pk)
+
+
+def encaps(rng, ek):
+    return mlkem_encaps_internal(ek, rng.buf(32))
+
+
+def decaps(sk, ct):
+    ek, dk_pke = mlkem_keygen_internal(sk[5:37])
+    return mlkem_decaps_internal(ek, dk_pke, sk[37:69], ct)
+
+
+def _kem_session(ss, pk, ctx, ct):
+    block = pk[:5] + bytes([MODE_KEM]) + check_ctx(ctx) + mlkem_h(pk) + ct
+    return Session(ss, block, True)
+
+
+def hydro_kem_encaps(rng, ctx, peer_pk):
+    hydro_kx_pk_validate(peer_pk)
+    ct, ss = encaps(rng, peer_pk[5:])
+    return _kem_session(ss, peer_pk, ctx, ct), peer_pk[:5] + ct
+
+
+def hydro_kem_decaps(packet, ctx, kp):
+    require(len(packet) == 1093, "packet length")
+    check_keypair(kp)
+    require(packet[:5] == kp.pk[:5], "key header mismatch")
+    ct = packet[5:]
+    return _kem_session(decaps(kp.sk, ct), kp.pk, ctx, ct)
 
 
 PWHASH_CTX = b"hydro_pw"
