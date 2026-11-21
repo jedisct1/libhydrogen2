@@ -645,6 +645,43 @@ def random_deterministic(s):
     s.out("long_out", h.hydro_random_buf_deterministic(9000, seed))
 
 
+@scenario
+def kx_keygen(s):
+    s.say("""
+        hydro_kx_keygen_deterministic(&kp, seed) gives pk and sk.
+        hydro_kx_sk_to_keypair(&kp2, &kp.sk) gives the same pair.
+        hydro_kx_pk_validate(pk, 1189) returns 0.
+    """)
+    kp = h.hydro_kx_keygen_deterministic(s.hex("seed", seed32(0xE0)))
+    s.hex("pk", kp.pk)
+    s.hex("sk", kp.sk)
+
+
+@scenario
+def kem(s):
+    rng = s.drbg(0xE1)
+    s.say(f"""
+        hydro_kx_keygen_deterministic(&kp, kp_seed)
+        hydro_kem_encaps(&a, packet, "kem_test", kp.pk)
+        hydro_kem_decaps(&b, packet, 1093, "kem_test", &kp)
+        hydro_session_squeeze(&a, out, 32), and b gives the same bytes.
+        hydro_session_encrypt(&a, c, {33 + T}, pattern(33), 33, adpat(7), 7), and b decrypts c.
+        Flip bit 0 of packet[5], the first ciphertext byte, then
+        hydro_kem_decaps(&r, packet, 1093, "kem_test", &kp) still returns 0, and
+        hydro_session_squeeze(&r, reject_out, 32) shows the implicit rejection secret.
+    """)
+    kp = h.hydro_kx_keygen_deterministic(s.hex("kp_seed", seed32(0xE2)))
+    a, packet = h.hydro_kem_encaps(rng, b"kem_test", kp.pk)
+    s.hex("packet", packet)
+    b = h.hydro_kem_decaps(packet, b"kem_test", kp)
+    out = s.hex("out", h.hydro_session_squeeze(a, 32))
+    assert h.hydro_session_squeeze(b, 32) == out
+    c = s.hex("c", h.hydro_session_encrypt(a, pattern(33), adpat(7)))
+    assert h.hydro_session_decrypt(b, c, adpat(7)) == pattern(33)
+    r = h.hydro_kem_decaps(flip(packet, 5), b"kem_test", kp)
+    s.hex("reject_out", h.hydro_session_squeeze(r, 32))
+
+
 def check_permutation():
     """With 24 rounds, the permutation is the one of SHA3-256."""
     for n in (0, 135, 136, 300):

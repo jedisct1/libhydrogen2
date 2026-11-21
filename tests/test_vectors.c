@@ -778,6 +778,43 @@ replay_random_deterministic(void)
     CHECK(has_digest(out, 9000, vec_random_deterministic_long_out_digest));
 }
 
+static void
+replay_kx_keygen(void)
+{
+    hydro_kx_keypair kp;
+    hydro_kx_keypair kp2;
+
+    hydro_kx_keygen_deterministic(&kp, vec_kx_keygen_seed);
+    CHECK(memcmp(kp.pk, VECTOR(kx_keygen, pk)) == 0);
+    CHECK(memcmp(kp.sk.bytes, VECTOR(kx_keygen, sk)) == 0);
+    CHECK(hydro_kx_sk_to_keypair(&kp2, &kp.sk) == 0);
+    CHECK(memcmp(kp2.pk, VECTOR(kx_keygen, pk)) == 0);
+    CHECK(memcmp(kp2.sk.bytes, VECTOR(kx_keygen, sk)) == 0);
+    CHECK(hydro_kx_pk_validate(VECTOR(kx_keygen, pk)) == 0);
+}
+
+static void
+replay_kem(void)
+{
+    hydro_kx_keypair kp;
+    hydro_session    a = { 0 };
+    hydro_session    b = { 0 };
+    uint8_t          packet[HYDRO_KEM_PACKETBYTES];
+
+    seed_drbg(vec_kem_drbg_seed);
+    hydro_kx_keygen_deterministic(&kp, vec_kem_kp_seed);
+    CHECK(hydro_kem_encaps(&a, packet, "kem_test", kp.pk) == 0);
+    CHECK(memcmp(packet, VECTOR(kem, packet)) == 0);
+    CHECK(hydro_kem_decaps(&b, packet, sizeof packet, "kem_test", &kp) == 0);
+    CHECK(squeezes(&a, VECTOR(kem, out)));
+    CHECK(squeezes(&b, VECTOR(kem, out)));
+    CHECK(encrypts_to(&a, 7, VECTOR(kem, c)));
+
+    packet[HYDRO_HEADERBYTES] ^= 1;
+    CHECK(hydro_kem_decaps(&b, packet, sizeof packet, "kem_test", &kp) == 0);
+    CHECK(squeezes(&b, VECTOR(kem, reject_out)));
+}
+
 static const scenario scenarios[] = {
     { "keygen_deterministic", replay_keygen_deterministic, 0 },
     { "keygen_random", replay_keygen_random, 0 },
@@ -809,6 +846,8 @@ static const scenario scenarios[] = {
     { "random_sequence", replay_random_sequence, 0 },
     { "random_long_first_seed", replay_random_long_first_seed, 0 },
     { "random_deterministic", replay_random_deterministic, 0 },
+    { "kx_keygen", replay_kx_keygen, 0 },
+    { "kem", replay_kem, 0 },
 };
 
 static void
