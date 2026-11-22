@@ -770,6 +770,7 @@ int hydro_kx_nn_3(hydro_kx_state     *state,
 
 /* ------------------------------------------------------------------------ */
 
+#define HYDRO_SIGN_BYTES          (HYDRO_HEADERBYTES + 96)
 #define HYDRO_SIGN_SECRETKEYBYTES (HYDRO_HEADERBYTES + 32 + 32)
 #endif /* !HYDRO_NO_PQ */
 
