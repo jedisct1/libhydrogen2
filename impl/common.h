@@ -19,6 +19,13 @@
 #    define HYDRO_INTERNAL_LITTLE_ENDIAN 0
 #endif
 
+/* Inlining these is faster, but takes 5 KB more on a Cortex-M4. */
+#ifdef __OPTIMIZE_SIZE__
+#    define HYDRO_INTERNAL_INLINE static
+#else
+#    define HYDRO_INTERNAL_INLINE static inline
+#endif
+
 #define HYDRO_INTERNAL_MIN(A, B) ((A) < (B) ? (A) : (B))
 
 #define HYDRO_INTERNAL_STATIC_ASSERT(NAME, COND) \

@@ -37,4 +37,5 @@
 #    include "impl/mlkem768.h"
 #    include "impl/kem.h"
 #    include "impl/kx.h"
+#    include "impl/gf16.h"
 #endif
