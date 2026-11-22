@@ -162,6 +162,89 @@ hydro_internal_uov_public(uint8_t       pk_seed[HYDRO_INTERNAL_UOV_PKSEEDBYTES],
     HYDRO_INTERNAL_WIPE_OBJECT(&sums);
 }
 
+/* total += x[row] * (the sum of x[first + i] * entries[i]) */
+static void
+hydro_internal_uov_add_stored_row(hydro_internal_gfsum *total, const uint8_t *entries, size_t count,
+                                  const uint8_t x[HYDRO_INTERNAL_UOV_WBYTES], size_t row,
+                                  size_t first)
+{
+    const uint32_t zero = hydro_internal_optblocker;
+    hydro_internal_gfsum sum;
+    hydro_internal_gfvec v;
+    size_t               i;
+
+    hydro_internal_gfsum_init(&sum);
+    for (i = 0; i < count; i++) {
+        hydro_internal_gfvec_load(&v, &entries[HYDRO_INTERNAL_GFVEC_BYTES * i]);
+        hydro_internal_gfsum_add(
+            &sum, &v, hydro_internal_gf_get(x, HYDRO_INTERNAL_UOV_WBYTES, first + i), zero);
+    }
+    hydro_internal_gfsum_value(&v, &sum);
+    hydro_internal_gfsum_add(total, &v, hydro_internal_gf_get(x, HYDRO_INTERNAL_UOV_WBYTES, row),
+                             zero);
+}
+
+/* The same thing, but the entries of P1 or P2 are computed when they are needed. */
+static void
+hydro_internal_uov_add_row(hydro_internal_gfsum *total, hydro_internal_uov_reader *reader,
+                           size_t count, const uint8_t x[HYDRO_INTERNAL_UOV_WBYTES], size_t row,
+                           size_t first)
+{
+    const uint32_t zero = hydro_internal_optblocker;
+    hydro_internal_gfsum sum;
+    hydro_internal_gfvec v;
+    size_t               i;
+
+    hydro_internal_gfsum_init(&sum);
+    for (i = 0; i < count; i++) {
+        hydro_internal_uov_reader_next(reader, &v);
+        hydro_internal_gfsum_add(
+            &sum, &v, hydro_internal_gf_get(x, HYDRO_INTERNAL_UOV_WBYTES, first + i), zero);
+    }
+    hydro_internal_gfsum_value(&v, &sum);
+    hydro_internal_gfsum_add(total, &v, hydro_internal_gf_get(x, HYDRO_INTERNAL_UOV_WBYTES, row),
+                             zero);
+}
+
+static void
+hydro_internal_uov_add_p3(hydro_internal_gfsum *total, const uint8_t p3[HYDRO_INTERNAL_UOV_P3BYTES],
+                          const uint8_t w[HYDRO_INTERNAL_UOV_WBYTES])
+{
+    size_t row;
+
+    for (row = 0; row < HYDRO_INTERNAL_UOV_O; row++) {
+        hydro_internal_uov_add_stored_row(
+            total, &p3[hydro_internal_uov_upper_offset(HYDRO_INTERNAL_UOV_O, row, row)],
+            HYDRO_INTERNAL_UOV_O - row, w, HYDRO_INTERNAL_UOV_V + row, HYDRO_INTERNAL_UOV_V + row);
+    }
+}
+
+/* The signature is valid if `y` is the target. */
+static void
+hydro_internal_uov_evaluate(uint8_t       y[HYDRO_INTERNAL_GFVEC_BYTES],
+                            const uint8_t w[HYDRO_INTERNAL_UOV_WBYTES],
+                            const uint8_t pk_seed[HYDRO_INTERNAL_UOV_PKSEEDBYTES],
+                            const uint8_t p3[HYDRO_INTERNAL_UOV_P3BYTES])
+{
+    hydro_internal_uov_reader reader;
+    hydro_internal_gfsum      total;
+    hydro_internal_gfvec      v;
+    size_t                    row;
+
+    hydro_internal_gfsum_init(&total);
+    hydro_internal_uov_reader_start(&reader, pk_seed, 0);
+    for (row = 0; row < HYDRO_INTERNAL_UOV_V; row++) {
+        hydro_internal_uov_add_row(&total, &reader, HYDRO_INTERNAL_UOV_V - row, w, row, row);
+    }
+    for (row = 0; row < HYDRO_INTERNAL_UOV_V; row++) {
+        hydro_internal_uov_add_row(&total, &reader, HYDRO_INTERNAL_UOV_O, w, row,
+                                   HYDRO_INTERNAL_UOV_V);
+    }
+    hydro_internal_uov_add_p3(&total, p3, w);
+    hydro_internal_gfsum_value(&v, &total);
+    hydro_internal_gfvec_store(y, &v);
+}
+
 /* Once the vinegar variables are known, this is a linear system: l * x + constant = y. */
 static uint32_t
 hydro_internal_uov_find_oil(uint8_t                     w[HYDRO_INTERNAL_UOV_WBYTES],
@@ -290,4 +373,79 @@ hydro_internal_uov_create(uint8_t       csig[HYDRO_SIGN_BYTES],
     hydro_internal_wipe(v, sizeof v);
 
     return counter < HYDRO_INTERNAL_UOV_MAX_ATTEMPTS ? counter : -1;
+}
+
+/*
+ * If a bit is flipped while a signature is made, that signature can leak the secret key.
+ * So everything is computed again here.
+ */
+static HYDRO_INTERNAL_NOINLINE uint32_t
+hydro_internal_uov_check(const uint8_t csig[HYDRO_SIGN_BYTES],
+                         const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES],
+                         const uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES],
+                         uint8_t       counter)
+{
+    const uint32_t zero = hydro_internal_optblocker;
+    const uint8_t            *w = &csig[HYDRO_INTERNAL_UOV_SIG_W];
+    uint8_t                   pk_seed[HYDRO_INTERNAL_UOV_PKSEEDBYTES];
+    uint8_t                   o[HYDRO_INTERNAL_UOV_OBYTES];
+    uint8_t                   v[HYDRO_INTERNAL_UOV_VBYTES];
+    uint8_t                   y[HYDRO_INTERNAL_GFVEC_BYTES];
+    uint8_t                   target[HYDRO_INTERNAL_GFVEC_BYTES];
+    uint8_t                   u[HYDRO_INTERNAL_UOV_VBYTES]; /* O * oil */
+    uint8_t                   x[HYDRO_INTERNAL_UOV_WBYTES]; /* vinegar || oil */
+    hydro_internal_uov_reader reader;
+    hydro_internal_gfsum      total;
+    hydro_internal_gfsum      sum_w;
+    hydro_internal_gfsum      sum_x;
+    hydro_internal_gfvec      entry;
+    size_t                    row, col;
+    uint32_t                  ok;
+
+    hydro_internal_uov_expand_seed(pk_seed, o, &sk[HYDRO_INTERNAL_UOV_SK_SEED]);
+    hydro_internal_memset(u, 0, sizeof u);
+    hydro_internal_uov_add_o_times(u, o, &w[HYDRO_INTERNAL_UOV_VBYTES]);
+    hydro_internal_wipe(o, sizeof o);
+    hydro_internal_memcpy(x, w, sizeof x);
+    hydro_internal_xor(x, u, sizeof u);
+    hydro_internal_uov_vinegar(v, sk, msg_digest, &csig[HYDRO_INTERNAL_UOV_SIG_SALT], counter);
+    ok = hydro_internal_ct_equal(x, v, sizeof v);
+
+    /* x^T * P1 * w + u^T * P1 * x = x^T * P1 * x + ((P1 + P1^T) * x)^T * u */
+    hydro_internal_gfsum_init(&total);
+    hydro_internal_uov_reader_start(&reader, pk_seed, 0);
+    for (row = 0; row < HYDRO_INTERNAL_UOV_V; row++) {
+        hydro_internal_gfsum_init(&sum_w);
+        hydro_internal_gfsum_init(&sum_x);
+        for (col = row; col < HYDRO_INTERNAL_UOV_V; col++) {
+            hydro_internal_uov_reader_next(&reader, &entry);
+            hydro_internal_gfsum_add(&sum_w, &entry,
+                                     hydro_internal_gf_get(w, HYDRO_INTERNAL_UOV_WBYTES, col),
+                                     zero);
+            hydro_internal_gfsum_add(&sum_x, &entry,
+                                     hydro_internal_gf_get(x, HYDRO_INTERNAL_UOV_WBYTES, col),
+                                     zero);
+        }
+        hydro_internal_gfsum_value(&entry, &sum_w);
+        hydro_internal_gfsum_add(&total, &entry,
+                                 hydro_internal_gf_get(x, HYDRO_INTERNAL_UOV_WBYTES, row), zero);
+        hydro_internal_gfsum_value(&entry, &sum_x);
+        hydro_internal_gfsum_add(&total, &entry,
+                                 hydro_internal_gf_get(u, HYDRO_INTERNAL_UOV_VBYTES, row), zero);
+    }
+    for (row = 0; row < HYDRO_INTERNAL_UOV_V; row++) {
+        hydro_internal_uov_add_row(&total, &reader, HYDRO_INTERNAL_UOV_O, x, row,
+                                   HYDRO_INTERNAL_UOV_V);
+    }
+    hydro_internal_gfsum_value(&entry, &total);
+    hydro_internal_gfvec_store(y, &entry);
+    hydro_internal_uov_target(target, sk, &sk[HYDRO_INTERNAL_UOV_SK_DIGEST], msg_digest,
+                              &csig[HYDRO_INTERNAL_UOV_SIG_SALT]);
+    ok &= hydro_internal_ct_equal(y, target, sizeof y);
+
+    hydro_internal_wipe(v, sizeof v);
+    hydro_internal_wipe(u, sizeof u);
+    hydro_internal_wipe(x, sizeof x);
+
+    return ok;
 }
