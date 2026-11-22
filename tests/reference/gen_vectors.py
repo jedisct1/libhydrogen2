@@ -1,6 +1,7 @@
 """Writes tests/vectors/suiteNN.txt and suiteNN.h from the reference model, for the suite of HYDRO_TAGBYTES."""
 
 import copy
+import functools
 import hashlib
 import pathlib
 import struct
@@ -118,6 +119,13 @@ SCENARIOS = {}
 
 def scenario(function):
     SCENARIOS[function.__name__] = function
+    return function
+
+
+def scenario_with_psk(function):
+    """Runs the scenario without a PSK, and then with one."""
+    SCENARIOS[function.__name__] = functools.partial(function, with_psk=False)
+    SCENARIOS[function.__name__ + "_psk"] = functools.partial(function, with_psk=True)
     return function
 
 
@@ -680,6 +688,194 @@ def kem(s):
     assert h.hydro_session_decrypt(b, c, adpat(7)) == pattern(33)
     r = h.hydro_kem_decaps(flip(packet, 5), b"kem_test", kp)
     s.hex("reject_out", h.hydro_session_squeeze(r, 32))
+
+
+FRAMES = f"""
+    Frames, once the handshake is over:
+      hydro_session_encrypt(&ini.tx, i2r, {13 + T}, pattern(13), 13, adpat(3), 3)
+      %s
+      hydro_session_encrypt(&res.tx, r2i, {14 + T}, pattern(14), 14, NULL, 0), and ini.rx decrypts it.
+    ini.binding and res.binding are both equal to binding.
+"""
+ADMIT = f"hydro_session_admit(&pending, &res, %s, m, 13, i2r, {13 + T}, adpat(3), 3)"
+
+
+def _finish(s, ini, pending, peer_index=None):
+    i2r = s.hex("i2r", h.hydro_session_encrypt(ini.tx, pattern(13), adpat(3)))
+    assert rejected(h.hydro_session_admit, pending, flip(i2r, 3), adpat(3))
+    res, m, index = h.hydro_session_admit(pending, i2r, adpat(3))
+    assert index == peer_index
+    assert m == pattern(13)
+    r2i = s.hex("r2i", h.hydro_session_encrypt(res.tx, pattern(14), b""))
+    assert h.hydro_session_decrypt(ini.rx, r2i, b"") == pattern(14)
+    assert ini.binding == res.binding
+    s.hex("binding", ini.binding)
+
+
+def _psk(s, with_psk):
+    return s.hex("psk", h.hydro_keygen_deterministic(seed32(0xF0))) if with_psk else None
+
+
+@scenario_with_psk
+def kx_n(s, with_psk):
+    rng = s.drbg(0x11 + with_psk)
+    psk_arg = "psk" if with_psk else "NULL"
+    s.say(f"""
+        hydro_kx_keygen_deterministic(&r, r_seed)
+        hydro_kx_n_1(&tx, packet1, "kx_n_ctx", {psk_arg}, r.pk)
+        hydro_kx_n_2(&rx, packet1, {1093 + T}, "kx_n_ctx", {psk_arg}, &r)
+        hydro_session_encrypt(&tx, i2r, {13 + T}, pattern(13), 13, adpat(3), 3), and rx decrypts it.
+    """)
+    r = h.hydro_kx_keygen_deterministic(s.hex("r_seed", seed32(0xF1)))
+    psk = _psk(s, with_psk)
+    tx, packet1 = h.hydro_kx_n_1(rng, b"kx_n_ctx", psk, r.pk)
+    s.hex("packet1", packet1)
+    assert rejected(h.hydro_kx_n_2, flip(packet1, 9), b"kx_n_ctx", psk, r)
+    rx = h.hydro_kx_n_2(packet1, b"kx_n_ctx", psk, r)
+    i2r = s.hex("i2r", h.hydro_session_encrypt(tx, pattern(13), adpat(3)))
+    assert h.hydro_session_decrypt(rx, i2r, adpat(3)) == pattern(13)
+
+
+@scenario_with_psk
+def kx_nk(s, with_psk):
+    rng = s.drbg(0x13 + with_psk)
+    psk_arg = "psk" if with_psk else "NULL"
+    s.say(f"""
+        hydro_kx_keygen_deterministic(&r, r_seed)
+        hydro_kx_nk_1(&st, packet1, "kx_nkctx", {psk_arg}, r.pk)
+        hydro_kx_nk_2(&pending, packet2, packet1, {2277 + T}, "kx_nkctx", {psk_arg}, &r)
+        hydro_kx_nk_3(&st, &ini, packet2, {1088 + T})
+    """)
+    s.say(FRAMES % (ADMIT % "NULL"))
+    r = h.hydro_kx_keygen_deterministic(s.hex("r_seed", seed32(0xF1)))
+    psk = _psk(s, with_psk)
+    st, packet1 = h.hydro_kx_nk_1(rng, b"kx_nkctx", psk, r.pk)
+    s.hex("packet1", packet1)
+    pending, packet2 = h.hydro_kx_nk_2(rng, packet1, b"kx_nkctx", psk, r)
+    s.hex("packet2", packet2)
+    assert rejected(h.hydro_kx_nk_3, st, flip(packet2, 0))
+    _finish(s, h.hydro_kx_nk_3(st, packet2), pending)
+
+
+@scenario
+def kx_kk(s):
+    rng = s.drbg(0x15)
+    s.say(f"""
+        hydro_kx_keygen_deterministic(&i, i_seed)
+        hydro_kx_keygen_deterministic(&r, r_seed)
+        hydro_kx_kk_1(&st, packet1, "kx_kkctx", r.pk, &i)
+        hydro_kx_kk_2(&pending, packet2, packet1, {2281 + T}, "kx_kkctx", i.pk, &r)
+        hydro_kx_kk_3(&st, &ini, packet2, {2176 + T}, &i)
+    """)
+    s.say(FRAMES % (ADMIT % "&peer_index" + ", and peer_index is 0"))
+    i = h.hydro_kx_keygen_deterministic(s.hex("i_seed", seed32(0xF2)))
+    r = h.hydro_kx_keygen_deterministic(s.hex("r_seed", seed32(0xF1)))
+    st, packet1 = h.hydro_kx_kk_1(rng, b"kx_kkctx", r.pk, i)
+    s.hex("packet1", packet1)
+    pending, packet2 = h.hydro_kx_kk_2(rng, packet1, b"kx_kkctx", i.pk, r)
+    s.hex("packet2", packet2)
+    assert rejected(h.hydro_kx_kk_3, st, flip(packet2, 1088), i)
+    _finish(s, h.hydro_kx_kk_3(st, packet2, i), pending, 0)
+
+
+@scenario
+def kx_kk_keyring_match(s):
+    rng = s.drbg(0x16)
+    s.say(f"""
+        hydro_kx_keygen_deterministic(&i, i_seed), and the same for r, p0, and p2
+        hydro_kx_kk_1(&st, packet1, "kx_kkctx", r.pk, &i)
+        hydro_kx_kk_2_keyring(&pending, packet2, packet1, {2281 + T}, "kx_kkctx",
+                              p0.pk || i.pk || p2.pk, 3, &r, 1)
+        hydro_kx_kk_3(&st, &ini, packet2, {2176 + T}, &i)
+        kk_2_keyring draws the dummy_kp seed first, even though the lookup matches.
+    """)
+    s.say(FRAMES % (ADMIT % "&peer_index" + ", and peer_index is 1"))
+    i = h.hydro_kx_keygen_deterministic(s.hex("i_seed", seed32(0xF2)))
+    r = h.hydro_kx_keygen_deterministic(s.hex("r_seed", seed32(0xF1)))
+    p0 = h.hydro_kx_keygen_deterministic(s.hex("p0_seed", seed32(0xF3)))
+    p2 = h.hydro_kx_keygen_deterministic(s.hex("p2_seed", seed32(0xF4)))
+    st, packet1 = h.hydro_kx_kk_1(rng, b"kx_kkctx", r.pk, i)
+    s.hex("packet1", packet1)
+    peer_pks = [p0.pk, i.pk, p2.pk]
+    pending, packet2 = h.hydro_kx_kk_2_keyring(rng, packet1, b"kx_kkctx", peer_pks, r)
+    s.hex("packet2", packet2)
+    _finish(s, h.hydro_kx_kk_3(st, packet2, i), pending, 1)
+
+
+@scenario
+def kx_kk_keyring_miss(s):
+    rng = s.drbg(0x17)
+    s.say(f"""
+        hydro_kx_keygen_deterministic(&i, i_seed), and the same for r, p0, and p2
+        hydro_kx_kk_1(&st, packet1, "kx_kkctx", r.pk, &i)
+        hydro_kx_kk_2_keyring(&pending, packet2, packet1, {2281 + T}, "kx_kkctx",
+                              p0.pk || p2.pk, 2, &r, 1) returns 0: a miss looks like a match.
+        hydro_kx_kk_3(&st, &ini, packet2, {2176 + T}, &i) returns -1, and pending admits nothing.
+        hydro_random_buf(next_draw, 16) checks that the miss drew the dummy_kp seed, the coins of
+        ct_eI, and the coins of ct_sI, in this order and nothing else.
+    """)
+    i = h.hydro_kx_keygen_deterministic(s.hex("i_seed", seed32(0xF2)))
+    r = h.hydro_kx_keygen_deterministic(s.hex("r_seed", seed32(0xF1)))
+    p0 = h.hydro_kx_keygen_deterministic(s.hex("p0_seed", seed32(0xF3)))
+    p2 = h.hydro_kx_keygen_deterministic(s.hex("p2_seed", seed32(0xF4)))
+    st, packet1 = h.hydro_kx_kk_1(rng, b"kx_kkctx", r.pk, i)
+    s.hex("packet1", packet1)
+    pending, packet2 = h.hydro_kx_kk_2_keyring(rng, packet1, b"kx_kkctx", [p0.pk, p2.pk], r)
+    s.hex("packet2", packet2)
+    assert not pending.peer_found
+    assert rejected(h.hydro_kx_kk_3, st, packet2, i)
+    s.hex("next_draw", rng.buf(16))
+
+
+@scenario_with_psk
+def kx_xx(s, with_psk):
+    rng = s.drbg(0x18 + with_psk)
+    psk_arg = "psk" if with_psk else "NULL"
+    s.say(f"""
+        hydro_kx_keygen_deterministic(&i, i_seed)
+        hydro_kx_keygen_deterministic(&r, r_seed)
+        hydro_kx_xx_1(&si, packet1, "kx_xxctx", {psk_arg})
+        hydro_kx_xx_2(&sr, packet2, packet1, {1189 + T}, "kx_xxctx", {psk_arg}, &r)
+        hydro_kx_xx_3a(&si, peer_pk, packet2, {2277 + T}), and peer_pk is r.pk
+        hydro_kx_xx_3b(&si, packet3, peer_pk, &i)
+        hydro_kx_xx_4(&sr, &pending, packet4, peer_pk2, packet3, {2277 + T}, &r), and peer_pk2 is i.pk
+        hydro_kx_xx_5(&si, &ini, packet4, {1088 + T}, &i)
+    """)
+    s.say(FRAMES % (ADMIT % "NULL"))
+    i = h.hydro_kx_keygen_deterministic(s.hex("i_seed", seed32(0xF2)))
+    r = h.hydro_kx_keygen_deterministic(s.hex("r_seed", seed32(0xF1)))
+    psk = _psk(s, with_psk)
+    si, packet1 = h.hydro_kx_xx_1(rng, b"kx_xxctx", psk)
+    s.hex("packet1", packet1)
+    sr, packet2 = h.hydro_kx_xx_2(rng, packet1, b"kx_xxctx", psk, r)
+    s.hex("packet2", packet2)
+    assert rejected(h.hydro_kx_xx_3a, si, flip(packet2, 2276 + T))
+    peer_pk = h.hydro_kx_xx_3a(si, packet2)
+    assert peer_pk == r.pk
+    packet3 = s.hex("packet3", h.hydro_kx_xx_3b(rng, si, peer_pk, i))
+    pending, packet4, peer_pk2 = h.hydro_kx_xx_4(rng, sr, packet3, r)
+    assert peer_pk2 == i.pk
+    s.hex("packet4", packet4)
+    _finish(s, h.hydro_kx_xx_5(si, packet4, i), pending)
+
+
+@scenario
+def kx_nn(s):
+    rng = s.drbg(0x24)
+    s.say(f"""
+        hydro_kx_nn_1(&st, packet1, "kx_nnctx", psk)
+        hydro_kx_nn_2(&pending, packet2, packet1, {1189 + T}, "kx_nnctx", psk)
+        hydro_kx_nn_3(&st, &ini, packet2, {1088 + T})
+    """)
+    s.say(FRAMES % (ADMIT % "NULL"))
+    psk = _psk(s, True)
+    st, packet1 = h.hydro_kx_nn_1(rng, b"kx_nnctx", psk)
+    s.hex("packet1", packet1)
+    pending, packet2 = h.hydro_kx_nn_2(rng, packet1, b"kx_nnctx", psk)
+    s.hex("packet2", packet2)
+    assert rejected(h.hydro_kx_nn_2, rng, flip(packet1, 9), b"kx_nnctx", psk)
+    assert rejected(h.hydro_kx_nn_3, st, flip(packet2, 0))
+    _finish(s, h.hydro_kx_nn_3(st, packet2), pending)
 
 
 def check_permutation():

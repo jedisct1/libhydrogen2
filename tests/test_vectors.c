@@ -27,6 +27,7 @@ void       hydro_internal_test_rng_reset(void);
 enum { DISJOINT, IN_PLACE, DETACHED };
 enum { ORDERED, INDEXED, FINAL };
 enum { WITHOUT_KEY, WITH_KEY };
+enum { ONE_PEER, KEYRING_MATCH, KEYRING_MISS };
 
 typedef struct scenario {
     const char *name;
@@ -815,6 +816,218 @@ replay_kem(void)
     CHECK(squeezes(&b, VECTOR(kem, reject_out)));
 }
 
+/* The members that a scenario doesn't have are NULL. */
+typedef struct kx_vectors {
+    const uint8_t *drbg_seed;
+    const uint8_t *i_seed;
+    const uint8_t *r_seed;
+    const uint8_t *p0_seed;
+    const uint8_t *p2_seed;
+    const uint8_t *psk;
+    const uint8_t *packet1;
+    const uint8_t *packet2;
+    const uint8_t *packet3;
+    const uint8_t *packet4;
+    const uint8_t *i2r;
+    const uint8_t *r2i;
+    const uint8_t *binding;
+} kx_vectors;
+
+#define KX_START(SCENARIO)                                                      \
+    .drbg_seed = vec_##SCENARIO##_drbg_seed, .r_seed = vec_##SCENARIO##_r_seed, \
+    .packet1 = vec_##SCENARIO##_packet1
+#define KX_TRAFFIC(SCENARIO)                                      \
+    .i2r = vec_##SCENARIO##_i2r, .r2i = vec_##SCENARIO##_r2i,     \
+    .binding = vec_##SCENARIO##_binding
+
+static void
+check_kx_traffic(const kx_vectors *v, hydro_session_pair *ini, hydro_session_pair *res,
+                 hydro_session_pending *pending, size_t peer_index)
+{
+    const size_t i2r_len = 13 + HYDRO_TAGBYTES;
+    const size_t r2i_len = 14 + HYDRO_TAGBYTES;
+    uint8_t      m[13]   = { 0 };
+    size_t       index   = 0;
+
+    CHECK(encrypts_to(&ini->tx, 3, v->i2r, i2r_len));
+    CHECK(hydro_session_admit(pending, res, &index, m, sizeof m, v->i2r, i2r_len, adpat(3), 3) ==
+          0);
+    CHECK(memcmp(m, pattern_bytes, sizeof m) == 0);
+    CHECK(index == peer_index);
+    CHECK(encrypts_to(&res->tx, 0, v->r2i, r2i_len));
+    CHECK(memcmp(ini->binding, v->binding, sizeof ini->binding) == 0);
+    CHECK(memcmp(res->binding, v->binding, sizeof res->binding) == 0);
+}
+
+static void
+replay_kx_n(void)
+{
+    static const kx_vectors vectors[] = {
+        { KX_START(kx_n), .i2r = vec_kx_n_i2r },
+        { KX_START(kx_n_psk), .i2r = vec_kx_n_psk_i2r, .psk = vec_kx_n_psk_psk },
+    };
+    const kx_vectors *v  = &vectors[current->variant];
+    hydro_session     tx = { 0 };
+    hydro_session     rx = { 0 };
+    hydro_kx_keypair  r;
+    uint8_t           packet1[HYDRO_KX_N_PACKET1BYTES];
+
+    seed_drbg(v->drbg_seed);
+    hydro_kx_keygen_deterministic(&r, v->r_seed);
+    CHECK(hydro_kx_n_1(&tx, packet1, "kx_n_ctx", v->psk, r.pk) == 0);
+    CHECK(memcmp(packet1, v->packet1, sizeof packet1) == 0);
+    CHECK(hydro_kx_n_2(&rx, packet1, sizeof packet1, "kx_n_ctx", v->psk, &r) == 0);
+    CHECK(encrypts_to(&tx, 3, v->i2r, sizeof vec_kx_n_i2r));
+    CHECK(decrypts(&rx, 3, v->i2r, sizeof vec_kx_n_i2r));
+}
+
+static void
+replay_kx_nk(void)
+{
+    static const kx_vectors vectors[] = {
+        { KX_START(kx_nk), KX_TRAFFIC(kx_nk), .packet2 = vec_kx_nk_packet2 },
+        { KX_START(kx_nk_psk), KX_TRAFFIC(kx_nk_psk), .packet2 = vec_kx_nk_psk_packet2,
+          .psk = vec_kx_nk_psk_psk },
+    };
+    const kx_vectors     *v   = &vectors[current->variant];
+    hydro_session_pair    ini = { 0 };
+    hydro_session_pair    res = { 0 };
+    hydro_session_pending pending;
+    hydro_kx_state        st;
+    hydro_kx_keypair      r;
+    uint8_t               packet1[HYDRO_KX_NK_PACKET1BYTES];
+    uint8_t               packet2[HYDRO_KX_NK_PACKET2BYTES];
+
+    seed_drbg(v->drbg_seed);
+    hydro_kx_keygen_deterministic(&r, v->r_seed);
+    CHECK(hydro_kx_nk_1(&st, packet1, "kx_nkctx", v->psk, r.pk) == 0);
+    CHECK(memcmp(packet1, v->packet1, sizeof packet1) == 0);
+    CHECK(hydro_kx_nk_2(&pending, packet2, packet1, sizeof packet1, "kx_nkctx", v->psk, &r) == 0);
+    CHECK(memcmp(packet2, v->packet2, sizeof packet2) == 0);
+    CHECK(hydro_kx_nk_3(&st, &ini, packet2, sizeof packet2) == 0);
+    check_kx_traffic(v, &ini, &res, &pending, SIZE_MAX);
+}
+
+static void
+replay_kx_nn(void)
+{
+    static const kx_vectors v = { .drbg_seed = vec_kx_nn_drbg_seed, .psk = vec_kx_nn_psk,
+                                  .packet1 = vec_kx_nn_packet1, .packet2 = vec_kx_nn_packet2,
+                                  KX_TRAFFIC(kx_nn) };
+    hydro_session_pair    ini = { 0 };
+    hydro_session_pair    res = { 0 };
+    hydro_session_pending pending;
+    hydro_kx_state        st;
+    uint8_t               packet1[HYDRO_KX_NN_PACKET1BYTES];
+    uint8_t               packet2[HYDRO_KX_NN_PACKET2BYTES];
+
+    seed_drbg(v.drbg_seed);
+    CHECK(hydro_kx_nn_1(&st, packet1, "kx_nnctx", v.psk) == 0);
+    CHECK(memcmp(packet1, v.packet1, sizeof packet1) == 0);
+    CHECK(hydro_kx_nn_2(&pending, packet2, packet1, sizeof packet1, "kx_nnctx", v.psk) == 0);
+    CHECK(memcmp(packet2, v.packet2, sizeof packet2) == 0);
+    CHECK(hydro_kx_nn_3(&st, &ini, packet2, sizeof packet2) == 0);
+    check_kx_traffic(&v, &ini, &res, &pending, SIZE_MAX);
+}
+
+static void
+replay_kx_kk(void)
+{
+#define KX_KK(SCENARIO) \
+    KX_START(SCENARIO), .i_seed = vec_##SCENARIO##_i_seed, .packet2 = vec_##SCENARIO##_packet2
+#define KX_PEERS(SCENARIO) \
+    .p0_seed = vec_##SCENARIO##_p0_seed, .p2_seed = vec_##SCENARIO##_p2_seed
+    static const kx_vectors vectors[] = {
+        { KX_KK(kx_kk), KX_TRAFFIC(kx_kk) },
+        { KX_KK(kx_kk_keyring_match), KX_PEERS(kx_kk_keyring_match),
+          KX_TRAFFIC(kx_kk_keyring_match) },
+        { KX_KK(kx_kk_keyring_miss), KX_PEERS(kx_kk_keyring_miss) },
+    };
+    const int             variant = current->variant;
+    const kx_vectors     *v       = &vectors[variant];
+    hydro_session_pair    ini     = { 0 };
+    hydro_session_pair    res     = { 0 };
+    hydro_session_pending pending;
+    hydro_kx_state        st;
+    hydro_kx_keypair      i;
+    hydro_kx_keypair      r;
+    hydro_kx_keypair      p0;
+    hydro_kx_keypair      p2;
+    uint8_t               peers[3][HYDRO_KX_PUBLICKEYBYTES];
+    uint8_t               packet1[HYDRO_KX_KK_PACKET1BYTES];
+    uint8_t               packet2[HYDRO_KX_KK_PACKET2BYTES];
+    uint8_t               next_draw[16];
+
+    seed_drbg(v->drbg_seed);
+    hydro_kx_keygen_deterministic(&i, v->i_seed);
+    hydro_kx_keygen_deterministic(&r, v->r_seed);
+    CHECK(hydro_kx_kk_1(&st, packet1, "kx_kkctx", r.pk, &i) == 0);
+    CHECK(memcmp(packet1, v->packet1, sizeof packet1) == 0);
+    if (variant == ONE_PEER) {
+        CHECK(hydro_kx_kk_2(&pending, packet2, packet1, sizeof packet1, "kx_kkctx", i.pk, &r) == 0);
+    } else {
+        hydro_kx_keygen_deterministic(&p0, v->p0_seed);
+        hydro_kx_keygen_deterministic(&p2, v->p2_seed);
+        memcpy(peers[0], p0.pk, sizeof p0.pk);
+        memcpy(peers[1], variant == KEYRING_MATCH ? i.pk : p2.pk, sizeof i.pk);
+        memcpy(peers[2], p2.pk, sizeof p2.pk);
+        CHECK(hydro_kx_kk_2_keyring(&pending, packet2, packet1, sizeof packet1, "kx_kkctx",
+                                    peers[0], variant == KEYRING_MATCH ? 3 : 2, &r, 1) == 0);
+    }
+    CHECK(memcmp(packet2, v->packet2, sizeof packet2) == 0);
+    if (variant == KEYRING_MISS) {
+        CHECK(hydro_kx_kk_3(&st, &ini, packet2, sizeof packet2, &i) == -1);
+        hydro_random_buf(next_draw, sizeof next_draw);
+        CHECK(memcmp(next_draw, VECTOR(kx_kk_keyring_miss, next_draw)) == 0);
+        return;
+    }
+    CHECK(hydro_kx_kk_3(&st, &ini, packet2, sizeof packet2, &i) == 0);
+    check_kx_traffic(v, &ini, &res, &pending, variant == KEYRING_MATCH ? 1 : 0);
+}
+
+static void
+replay_kx_xx(void)
+{
+#define KX_XX(SCENARIO)                                                                       \
+    KX_START(SCENARIO), KX_TRAFFIC(SCENARIO), .i_seed = vec_##SCENARIO##_i_seed,              \
+        .packet2 = vec_##SCENARIO##_packet2, .packet3 = vec_##SCENARIO##_packet3,             \
+        .packet4 = vec_##SCENARIO##_packet4
+    static const kx_vectors vectors[] = {
+        { KX_XX(kx_xx) },
+        { KX_XX(kx_xx_psk), .psk = vec_kx_xx_psk_psk },
+    };
+    const kx_vectors     *v   = &vectors[current->variant];
+    hydro_session_pair    ini = { 0 };
+    hydro_session_pair    res = { 0 };
+    hydro_session_pending pending;
+    hydro_kx_state        si;
+    hydro_kx_state        sr;
+    hydro_kx_keypair      i;
+    hydro_kx_keypair      r;
+    uint8_t               packet1[HYDRO_KX_XX_PACKET1BYTES];
+    uint8_t               packet2[HYDRO_KX_XX_PACKET2BYTES];
+    uint8_t               packet3[HYDRO_KX_XX_PACKET3BYTES];
+    uint8_t               packet4[HYDRO_KX_XX_PACKET4BYTES];
+    uint8_t               peer_pk[HYDRO_KX_PUBLICKEYBYTES];
+
+    seed_drbg(v->drbg_seed);
+    hydro_kx_keygen_deterministic(&i, v->i_seed);
+    hydro_kx_keygen_deterministic(&r, v->r_seed);
+    CHECK(hydro_kx_xx_1(&si, packet1, "kx_xxctx", v->psk) == 0);
+    CHECK(memcmp(packet1, v->packet1, sizeof packet1) == 0);
+    CHECK(hydro_kx_xx_2(&sr, packet2, packet1, sizeof packet1, "kx_xxctx", v->psk, &r) == 0);
+    CHECK(memcmp(packet2, v->packet2, sizeof packet2) == 0);
+    CHECK(hydro_kx_xx_3a(&si, peer_pk, packet2, sizeof packet2) == 0);
+    CHECK(memcmp(peer_pk, r.pk, sizeof peer_pk) == 0);
+    CHECK(hydro_kx_xx_3b(&si, packet3, peer_pk, &i) == 0);
+    CHECK(memcmp(packet3, v->packet3, sizeof packet3) == 0);
+    CHECK(hydro_kx_xx_4(&sr, &pending, packet4, peer_pk, packet3, sizeof packet3, &r) == 0);
+    CHECK(memcmp(packet4, v->packet4, sizeof packet4) == 0);
+    CHECK(memcmp(peer_pk, i.pk, sizeof peer_pk) == 0);
+    CHECK(hydro_kx_xx_5(&si, &ini, packet4, sizeof packet4, &i) == 0);
+    check_kx_traffic(v, &ini, &res, &pending, SIZE_MAX);
+}
+
 static const scenario scenarios[] = {
     { "keygen_deterministic", replay_keygen_deterministic, 0 },
     { "keygen_random", replay_keygen_random, 0 },
@@ -848,6 +1061,16 @@ static const scenario scenarios[] = {
     { "random_deterministic", replay_random_deterministic, 0 },
     { "kx_keygen", replay_kx_keygen, 0 },
     { "kem", replay_kem, 0 },
+    { "kx_n", replay_kx_n, WITHOUT_KEY },
+    { "kx_n_psk", replay_kx_n, WITH_KEY },
+    { "kx_nk", replay_kx_nk, WITHOUT_KEY },
+    { "kx_nk_psk", replay_kx_nk, WITH_KEY },
+    { "kx_kk", replay_kx_kk, ONE_PEER },
+    { "kx_kk_keyring_match", replay_kx_kk, KEYRING_MATCH },
+    { "kx_kk_keyring_miss", replay_kx_kk, KEYRING_MISS },
+    { "kx_xx", replay_kx_xx, WITHOUT_KEY },
+    { "kx_xx_psk", replay_kx_xx, WITH_KEY },
+    { "kx_nn", replay_kx_nn, 0 },
 };
 
 static void
