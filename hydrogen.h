@@ -771,7 +771,22 @@ int hydro_kx_nn_3(hydro_kx_state     *state,
 /* ------------------------------------------------------------------------ */
 
 #define HYDRO_SIGN_BYTES          (HYDRO_HEADERBYTES + 96)
+#define HYDRO_SIGN_PUBLICKEYBYTES (HYDRO_HEADERBYTES + 32 + 66560)
 #define HYDRO_SIGN_SECRETKEYBYTES (HYDRO_HEADERBYTES + 32 + 32)
+
+typedef struct hydro_sign_secret_key {
+    uint8_t bytes[HYDRO_SIGN_SECRETKEYBYTES];
+} hydro_sign_secret_key;
+
+typedef struct hydro_sign_keypair {
+    uint8_t               pk[HYDRO_SIGN_PUBLICKEYBYTES];
+    hydro_sign_secret_key sk;
+} hydro_sign_keypair;
+
+void hydro_sign_keygen(hydro_sign_keypair *kp);
+
+void hydro_sign_keygen_deterministic(hydro_sign_keypair *kp,
+                                     const uint8_t       seed[HYDRO_SEEDBYTES]);
 #endif /* !HYDRO_NO_PQ */
 
 

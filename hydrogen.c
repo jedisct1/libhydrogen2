@@ -39,4 +39,5 @@
 #    include "impl/kx.h"
 #    include "impl/gf16.h"
 #    include "impl/uov.h"
+#    include "impl/sign.h"
 #endif
