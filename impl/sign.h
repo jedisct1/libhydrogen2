@@ -178,3 +178,10 @@ hydro_sign_verify_keyring(const uint8_t *csig, size_t csig_len, const void *m, s
 
     return hydro_internal_sign_verify(csig, msg_digest, pks, pk_count);
 }
+
+int
+hydro_sign_verify(const uint8_t *csig, size_t csig_len, const void *m, size_t mlen,
+                  const char ctx[HYDRO_CONTEXTBYTES], const uint8_t pk[HYDRO_SIGN_PUBLICKEYBYTES])
+{
+    return hydro_sign_verify_keyring(csig, csig_len, m, mlen, ctx, pk, 1);
+}
