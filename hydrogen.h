@@ -787,6 +787,12 @@ void hydro_sign_keygen(hydro_sign_keypair *kp);
 
 void hydro_sign_keygen_deterministic(hydro_sign_keypair *kp,
                                      const uint8_t       seed[HYDRO_SEEDBYTES]);
+
+int  hydro_sign_sk_to_keypair(hydro_sign_keypair          *kp,
+                              const hydro_sign_secret_key *sk)
+    HYDRO_WARN_UNUSED_RESULT;
+
+void hydro_sign_set_key_id(hydro_sign_keypair *kp, uint32_t key_id);
 #endif /* !HYDRO_NO_PQ */
 
 

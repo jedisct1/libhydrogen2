@@ -33,3 +33,39 @@ hydro_sign_keygen(hydro_sign_keypair *kp)
     hydro_sign_keygen_deterministic(kp, seed);
     hydro_internal_wipe(seed, sizeof seed);
 }
+
+int
+hydro_sign_sk_to_keypair(hydro_sign_keypair *kp, const hydro_sign_secret_key *sk)
+{
+    uint8_t sk_bytes[HYDRO_SIGN_SECRETKEYBYTES];
+    uint8_t pk_digest[32];
+    bool    ok = false;
+
+    if (kp == NULL || sk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    hydro_internal_memcpy(sk_bytes, sk->bytes, sizeof sk_bytes);
+    if (sk_bytes[0] == HYDRO_SUITE_ID) {
+        hydro_internal_sign_public(kp->pk, pk_digest, sk_bytes, &sk_bytes[HYDRO_HEADERBYTES]);
+        ok = hydro_internal_verdict(hydro_internal_ct_equal(
+            pk_digest, &sk_bytes[HYDRO_HEADERBYTES + 32], sizeof pk_digest));
+    }
+    if (ok) {
+        hydro_internal_memcpy(kp->sk.bytes, sk_bytes, sizeof sk_bytes);
+    } else {
+        HYDRO_INTERNAL_WIPE_OBJECT(kp);
+    }
+    hydro_internal_wipe(sk_bytes, sizeof sk_bytes);
+
+    return ok ? 0 : -1;
+}
+
+void
+hydro_sign_set_key_id(hydro_sign_keypair *kp, uint32_t key_id)
+{
+    if (kp == NULL) {
+        HYDRO_INTERNAL_MISUSE_ABORT(BAD_ARGUMENT);
+    }
+    hydro_header_set_key_id(kp->pk, key_id);
+    hydro_header_set_key_id(kp->sk.bytes, key_id);
+}
