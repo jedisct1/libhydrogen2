@@ -793,6 +793,16 @@ int  hydro_sign_sk_to_keypair(hydro_sign_keypair          *kp,
     HYDRO_WARN_UNUSED_RESULT;
 
 void hydro_sign_set_key_id(hydro_sign_keypair *kp, uint32_t key_id);
+
+
+/* ------------------------------------------------------------------------ */
+
+int  hydro_sign_create(uint8_t                      csig[HYDRO_SIGN_BYTES],
+                       const void                  *m,
+                       size_t                       mlen,
+                       const char                   ctx[HYDRO_CONTEXTBYTES],
+                       const hydro_sign_secret_key *sk)
+    HYDRO_WARN_UNUSED_RESULT;
 #endif /* !HYDRO_NO_PQ */
 
 

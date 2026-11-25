@@ -69,3 +69,63 @@ hydro_sign_set_key_id(hydro_sign_keypair *kp, uint32_t key_id)
     hydro_header_set_key_id(kp->pk, key_id);
     hydro_header_set_key_id(kp->sk.bytes, key_id);
 }
+
+static void
+hydro_internal_sign_hash(uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES], const uint8_t *m,
+                         size_t mlen, const char ctx[HYDRO_CONTEXTBYTES])
+{
+    uint64_t st[25];
+
+    hydro_internal_unkeyed_setup(st, HYDRO_INTERNAL_MODE_HASH_UNKEYED, ctx);
+    hydro_internal_deck_absorb(st, m, mlen, HYDRO_INTERNAL_TRAILER_EMPTY);
+    hydro_internal_deck_squeeze_final(st, msg_digest, HYDRO_INTERNAL_UOV_MSGDIGESTBYTES);
+}
+
+/* Only copies the signature if it's valid. If not, `csig` is filled with zeros. */
+static int
+hydro_internal_sign_release(uint8_t csig[HYDRO_SIGN_BYTES], uint8_t candidate[HYDRO_SIGN_BYTES],
+                            const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES],
+                            const uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES],
+                            int           counter)
+{
+    const bool ok = counter >= 0 &&
+                    hydro_internal_verdict(hydro_internal_uov_check(candidate, sk, msg_digest,
+                                                                    (uint8_t) counter));
+
+    if (ok) {
+        hydro_internal_memcpy(csig, candidate, HYDRO_SIGN_BYTES);
+    } else {
+        hydro_internal_memset(csig, 0, HYDRO_SIGN_BYTES);
+        hydro_internal_wipe(candidate, HYDRO_SIGN_BYTES);
+    }
+    return ok ? 0 : -1;
+}
+
+/* The message is hashed twice, in case something goes wrong with the first digest. */
+static int
+hydro_internal_sign_message(uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, size_t mlen,
+                            const char    ctx[HYDRO_CONTEXTBYTES],
+                            const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES])
+{
+    uint8_t candidate[HYDRO_SIGN_BYTES];
+    uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];
+    int     counter;
+
+    hydro_internal_sign_hash(msg_digest, m, mlen, ctx);
+    counter = sk[0] == HYDRO_SUITE_ID
+                  ? hydro_internal_uov_create(candidate, sk, msg_digest)
+                  : -1;
+    hydro_internal_sign_hash(msg_digest, m, mlen, ctx);
+
+    return hydro_internal_sign_release(csig, candidate, sk, msg_digest, counter);
+}
+
+int
+hydro_sign_create(uint8_t csig[HYDRO_SIGN_BYTES], const void *m, size_t mlen,
+                  const char ctx[HYDRO_CONTEXTBYTES], const hydro_sign_secret_key *sk)
+{
+    if (csig == NULL || (m == NULL && mlen > 0) || ctx == NULL || sk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    return hydro_internal_sign_message(csig, hydro_internal_in(m, mlen), mlen, ctx, sk->bytes);
+}
