@@ -803,6 +803,15 @@ int  hydro_sign_create(uint8_t                      csig[HYDRO_SIGN_BYTES],
                        const char                   ctx[HYDRO_CONTEXTBYTES],
                        const hydro_sign_secret_key *sk)
     HYDRO_WARN_UNUSED_RESULT;
+
+int  hydro_sign_verify_keyring(const uint8_t *csig,
+                               size_t         csig_len,
+                               const void    *m,
+                               size_t         mlen,
+                               const char     ctx[HYDRO_CONTEXTBYTES],
+                               const uint8_t *pks,
+                               size_t         pk_count)
+    HYDRO_WARN_UNUSED_RESULT;
 #endif /* !HYDRO_NO_PQ */
 
 

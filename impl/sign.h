@@ -129,3 +129,52 @@ hydro_sign_create(uint8_t csig[HYDRO_SIGN_BYTES], const void *m, size_t mlen,
     }
     return hydro_internal_sign_message(csig, hydro_internal_in(m, mlen), mlen, ctx, sk->bytes);
 }
+
+static int
+hydro_internal_sign_verify(const uint8_t *csig,
+                           const uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES],
+                           const uint8_t *pks, size_t pk_count)
+{
+    const uint8_t *const in = hydro_internal_in(csig, HYDRO_SIGN_BYTES);
+    const uint8_t *const ring = hydro_internal_in(pks, pk_count * HYDRO_SIGN_PUBLICKEYBYTES);
+    const uint8_t       *pk;
+    uint8_t              pk_digest[32];
+    uint8_t              target[HYDRO_INTERNAL_GFVEC_BYTES];
+    uint8_t              y[HYDRO_INTERNAL_GFVEC_BYTES];
+    size_t               i;
+
+    for (i = 0; i < pk_count; i++) {
+        pk = &ring[i * HYDRO_SIGN_PUBLICKEYBYTES];
+        if (!hydro_internal_header_match(in, pk)) {
+            continue;
+        }
+        hydro_internal_uov_pk_digest(pk_digest, &pk[HYDRO_HEADERBYTES],
+                                     &pk[HYDRO_INTERNAL_UOV_PK_P3]);
+        hydro_internal_uov_target(target, pk, pk_digest, msg_digest,
+                                  &in[HYDRO_INTERNAL_UOV_SIG_SALT]);
+        hydro_internal_uov_evaluate(y, &in[HYDRO_INTERNAL_UOV_SIG_W], &pk[HYDRO_HEADERBYTES],
+                                    &pk[HYDRO_INTERNAL_UOV_PK_P3]);
+        if (hydro_internal_ct_equal(y, target, sizeof y) == 1U) {
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int
+hydro_sign_verify_keyring(const uint8_t *csig, size_t csig_len, const void *m, size_t mlen,
+                          const char ctx[HYDRO_CONTEXTBYTES], const uint8_t *pks, size_t pk_count)
+{
+    uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];
+
+    if (csig == NULL || (m == NULL && mlen > 0) || ctx == NULL || pks == NULL ||
+        !hydro_internal_count_ok(pk_count, HYDRO_SIGN_PUBLICKEYBYTES)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (csig_len != HYDRO_SIGN_BYTES) {
+        return -1;
+    }
+    hydro_internal_sign_hash(msg_digest, hydro_internal_in(m, mlen), mlen, ctx);
+
+    return hydro_internal_sign_verify(csig, msg_digest, pks, pk_count);
+}
