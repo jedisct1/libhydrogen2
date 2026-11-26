@@ -185,3 +185,75 @@ hydro_sign_verify(const uint8_t *csig, size_t csig_len, const void *m, size_t ml
 {
     return hydro_sign_verify_keyring(csig, csig_len, m, mlen, ctx, pk, 1);
 }
+
+int
+hydro_sign_init(hydro_sign_state *state, const char ctx[HYDRO_CONTEXTBYTES])
+{
+    if (state == NULL || ctx == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    HYDRO_INTERNAL_WIPE_OBJECT(state);
+    hydro_internal_unkeyed_setup(state->hash_st.root_st, HYDRO_INTERNAL_MODE_HASH_UNKEYED, ctx);
+    hydro_internal_hash_start(&state->hash_st);
+
+    return 0;
+}
+
+int
+hydro_sign_update(hydro_sign_state *state, const void *m, size_t mlen)
+{
+    if (state == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    return hydro_hash_update(&state->hash_st, m, mlen);
+}
+
+int
+hydro_sign_final_create(hydro_sign_state *state, uint8_t csig[HYDRO_SIGN_BYTES],
+                        const hydro_sign_secret_key *sk)
+{
+    uint8_t candidate[HYDRO_SIGN_BYTES];
+    uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];
+    int     counter;
+
+    if (state == NULL || csig == NULL || sk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (state->hash_st.initialized != 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    hydro_internal_hash_finish(&state->hash_st, msg_digest, sizeof msg_digest);
+    counter = sk->bytes[0] == HYDRO_SUITE_ID
+                  ? hydro_internal_uov_create(candidate, sk->bytes, msg_digest)
+                  : -1;
+
+    return hydro_internal_sign_release(csig, candidate, sk->bytes, msg_digest, counter);
+}
+
+int
+hydro_sign_final_verify_keyring(hydro_sign_state *state, const uint8_t *csig, size_t csig_len,
+                                const uint8_t *pks, size_t pk_count)
+{
+    uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];
+
+    if (state == NULL || csig == NULL || pks == NULL ||
+        !hydro_internal_count_ok(pk_count, HYDRO_SIGN_PUBLICKEYBYTES)) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (csig_len != HYDRO_SIGN_BYTES) {
+        return -1;
+    }
+    if (state->hash_st.initialized != 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    hydro_internal_hash_finish(&state->hash_st, msg_digest, sizeof msg_digest);
+
+    return hydro_internal_sign_verify(csig, msg_digest, pks, pk_count);
+}
+
+int
+hydro_sign_final_verify(hydro_sign_state *state, const uint8_t *csig, size_t csig_len,
+                        const uint8_t pk[HYDRO_SIGN_PUBLICKEYBYTES])
+{
+    return hydro_sign_final_verify_keyring(state, csig, csig_len, pk, 1);
+}

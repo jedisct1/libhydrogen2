@@ -783,6 +783,10 @@ typedef struct hydro_sign_keypair {
     hydro_sign_secret_key sk;
 } hydro_sign_keypair;
 
+typedef struct hydro_sign_state {
+    hydro_hash_state hash_st;
+} hydro_sign_state;
+
 void hydro_sign_keygen(hydro_sign_keypair *kp);
 
 void hydro_sign_keygen_deterministic(hydro_sign_keypair *kp,
@@ -819,6 +823,33 @@ int  hydro_sign_verify_keyring(const uint8_t *csig,
                                const char     ctx[HYDRO_CONTEXTBYTES],
                                const uint8_t *pks,
                                size_t         pk_count)
+    HYDRO_WARN_UNUSED_RESULT;
+
+
+/* ------------------------------------------------------------------------ */
+
+int  hydro_sign_init(hydro_sign_state *state, const char ctx[HYDRO_CONTEXTBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int  hydro_sign_update(hydro_sign_state *state, const void *m, size_t mlen)
+    HYDRO_WARN_UNUSED_RESULT;
+
+int  hydro_sign_final_create(hydro_sign_state            *state,
+                             uint8_t                      csig[HYDRO_SIGN_BYTES],
+                             const hydro_sign_secret_key *sk)
+    HYDRO_WARN_UNUSED_RESULT;
+
+int  hydro_sign_final_verify(hydro_sign_state *state,
+                             const uint8_t    *csig,
+                             size_t            csig_len,
+                             const uint8_t     pk[HYDRO_SIGN_PUBLICKEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int  hydro_sign_final_verify_keyring(hydro_sign_state *state,
+                                     const uint8_t    *csig,
+                                     size_t            csig_len,
+                                     const uint8_t    *pks,
+                                     size_t            pk_count)
     HYDRO_WARN_UNUSED_RESULT;
 #endif /* !HYDRO_NO_PQ */
 
