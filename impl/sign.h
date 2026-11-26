@@ -257,3 +257,63 @@ hydro_sign_final_verify(hydro_sign_state *state, const uint8_t *csig, size_t csi
 {
     return hydro_sign_final_verify_keyring(state, csig, csig_len, pk, 1);
 }
+
+#ifndef HYDRO_NO_UOV_EXPANDED
+
+int
+hydro_sign_expand_pk(hydro_sign_pk_expanded *exp_pk, const uint8_t pk[HYDRO_SIGN_PUBLICKEYBYTES])
+{
+    hydro_internal_uov_stream stream;
+
+    if (exp_pk == NULL || pk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (pk[0] != HYDRO_SUITE_ID) {
+        HYDRO_INTERNAL_WIPE_OBJECT(exp_pk);
+        return -1;
+    }
+    hydro_internal_memcpy(exp_pk->header, pk, HYDRO_HEADERBYTES);
+    hydro_internal_uov_pk_digest(exp_pk->pk_digest, &pk[HYDRO_HEADERBYTES],
+                                 &pk[HYDRO_INTERNAL_UOV_PK_P3]);
+    hydro_internal_uov_stream_start(&stream, &pk[HYDRO_HEADERBYTES]);
+    hydro_internal_uov_stream_read(&stream, exp_pk->p123,
+                                   HYDRO_INTERNAL_UOV_P1BYTES + HYDRO_INTERNAL_UOV_P2BYTES, 0);
+    hydro_internal_memcpy(&exp_pk->p123[HYDRO_INTERNAL_UOV_P1BYTES + HYDRO_INTERNAL_UOV_P2BYTES],
+                          &pk[HYDRO_INTERNAL_UOV_PK_P3], HYDRO_INTERNAL_UOV_P3BYTES);
+    exp_pk->initialized = 1;
+
+    return 0;
+}
+
+int
+hydro_sign_verify_expanded(const uint8_t *csig, size_t csig_len, const void *m, size_t mlen,
+                           const char                    ctx[HYDRO_CONTEXTBYTES],
+                           const hydro_sign_pk_expanded *exp_pk)
+{
+    const uint8_t *in;
+    uint8_t        msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];
+    uint8_t        target[HYDRO_INTERNAL_GFVEC_BYTES];
+    uint8_t        y[HYDRO_INTERNAL_GFVEC_BYTES];
+
+    if (csig == NULL || (m == NULL && mlen > 0) || ctx == NULL || exp_pk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (csig_len != HYDRO_SIGN_BYTES) {
+        return -1;
+    }
+    if (exp_pk->initialized != 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    in = hydro_internal_in(csig, HYDRO_SIGN_BYTES);
+    if (!hydro_internal_header_match(in, exp_pk->header)) {
+        return -1;
+    }
+    hydro_internal_sign_hash(msg_digest, hydro_internal_in(m, mlen), mlen, ctx);
+    hydro_internal_uov_target(target, exp_pk->header, exp_pk->pk_digest, msg_digest,
+                              &in[HYDRO_INTERNAL_UOV_SIG_SALT]);
+    hydro_internal_uov_evaluate_expanded(y, &in[HYDRO_INTERNAL_UOV_SIG_W], exp_pk->p123);
+
+    return hydro_internal_ct_equal(y, target, sizeof y) == 1U ? 0 : -1;
+}
+
+#endif /* !HYDRO_NO_UOV_EXPANDED */

@@ -24,7 +24,9 @@
 #endif
 
 #if !defined(HYDRO_NO_PQ)
-#if SIZE_MAX < 66666UL
+#if !defined(HYDRO_NO_UOV_EXPANDED) && (SIZE_MAX < 412198UL)
+#error "Full PQ suite requires SIZE_MAX >= 412198 and >= 412,198 B objects"
+#elif SIZE_MAX < 66666UL
 #error "PQ suite requires SIZE_MAX >= 66666 and >= 66,666 B objects (or -DHYDRO_NO_PQ)"
 #endif
 #endif
@@ -851,6 +853,32 @@ int  hydro_sign_final_verify_keyring(hydro_sign_state *state,
                                      const uint8_t    *pks,
                                      size_t            pk_count)
     HYDRO_WARN_UNUSED_RESULT;
+
+#ifndef HYDRO_NO_UOV_EXPANDED
+
+
+/* ------------------------------------------------------------------------ */
+
+typedef struct hydro_sign_pk_expanded {
+    uint8_t header[HYDRO_HEADERBYTES];
+    uint8_t pk_digest[32];
+    uint8_t p123[412160];
+    uint8_t initialized;
+} hydro_sign_pk_expanded;
+
+int hydro_sign_expand_pk(hydro_sign_pk_expanded *exp_pk,
+                         const uint8_t           pk[HYDRO_SIGN_PUBLICKEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_sign_verify_expanded(const uint8_t                *csig,
+                               size_t                        csig_len,
+                               const void                   *m,
+                               size_t                        mlen,
+                               const char                    ctx[HYDRO_CONTEXTBYTES],
+                               const hydro_sign_pk_expanded *exp_pk)
+    HYDRO_WARN_UNUSED_RESULT;
+
+#endif /* !HYDRO_NO_UOV_EXPANDED */
 #endif /* !HYDRO_NO_PQ */
 
 

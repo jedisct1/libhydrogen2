@@ -22,6 +22,8 @@
 #define HYDRO_INTERNAL_UOV_WBYTES         ((HYDRO_INTERNAL_UOV_V + HYDRO_INTERNAL_UOV_O) / 2)
 #define HYDRO_INTERNAL_UOV_OBYTES         (HYDRO_INTERNAL_UOV_VBYTES * HYDRO_INTERNAL_UOV_O)
 #define HYDRO_INTERNAL_UOV_P1BYTES        HYDRO_INTERNAL_UOV_UPPERBYTES(HYDRO_INTERNAL_UOV_V)
+#define HYDRO_INTERNAL_UOV_P2BYTES \
+    ((size_t) HYDRO_INTERNAL_GFVEC_BYTES * HYDRO_INTERNAL_UOV_V * HYDRO_INTERNAL_UOV_O)
 #define HYDRO_INTERNAL_UOV_P3BYTES        HYDRO_INTERNAL_UOV_UPPERBYTES(HYDRO_INTERNAL_UOV_O)
 #define HYDRO_INTERNAL_UOV_PKSEEDBYTES    32
 #define HYDRO_INTERNAL_UOV_SALTBYTES      16
@@ -345,6 +347,55 @@ hydro_internal_uov_attempt(uint8_t       w[HYDRO_INTERNAL_UOV_WBYTES],
 
     return ok;
 }
+
+#ifndef HYDRO_NO_UOV_EXPANDED
+
+#    define HYDRO_INTERNAL_UOV_P123BYTES \
+        (HYDRO_INTERNAL_UOV_P1BYTES + HYDRO_INTERNAL_UOV_P2BYTES + HYDRO_INTERNAL_UOV_P3BYTES)
+
+HYDRO_INTERNAL_STATIC_ASSERT(uov_p123,
+                             sizeof(((hydro_sign_pk_expanded *) 0)->p123) ==
+                                 HYDRO_INTERNAL_UOV_P123BYTES);
+
+static void
+hydro_internal_uov_add_stored_p1(hydro_internal_gfsum *total,
+                                 const uint8_t         p1[HYDRO_INTERNAL_UOV_P1BYTES],
+                                 const uint8_t         w[HYDRO_INTERNAL_UOV_WBYTES])
+{
+    size_t row;
+
+    for (row = 0; row < HYDRO_INTERNAL_UOV_V; row++) {
+        hydro_internal_uov_add_stored_row(
+            total, &p1[hydro_internal_uov_upper_offset(HYDRO_INTERNAL_UOV_V, row, row)],
+            HYDRO_INTERNAL_UOV_V - row, w, row, row);
+    }
+}
+
+static void
+hydro_internal_uov_evaluate_expanded(uint8_t       y[HYDRO_INTERNAL_GFVEC_BYTES],
+                                     const uint8_t w[HYDRO_INTERNAL_UOV_WBYTES],
+                                     const uint8_t p123[HYDRO_INTERNAL_UOV_P123BYTES])
+{
+    hydro_internal_gfsum total;
+    hydro_internal_gfvec v;
+    size_t               row;
+
+    hydro_internal_gfsum_init(&total);
+    hydro_internal_uov_add_stored_p1(&total, p123, w);
+    for (row = 0; row < HYDRO_INTERNAL_UOV_V; row++) {
+        hydro_internal_uov_add_stored_row(
+            &total,
+            &p123[HYDRO_INTERNAL_UOV_P1BYTES +
+                  HYDRO_INTERNAL_GFVEC_BYTES * HYDRO_INTERNAL_UOV_O * row],
+            HYDRO_INTERNAL_UOV_O, w, row, HYDRO_INTERNAL_UOV_V);
+    }
+    hydro_internal_uov_add_p3(
+        &total, &p123[HYDRO_INTERNAL_UOV_P1BYTES + HYDRO_INTERNAL_UOV_P2BYTES], w);
+    hydro_internal_gfsum_value(&v, &total);
+    hydro_internal_gfvec_store(y, &v);
+}
+
+#endif /* !HYDRO_NO_UOV_EXPANDED */
 
 /* Returns the counter that worked, or -1. */
 static int
