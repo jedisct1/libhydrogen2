@@ -25,6 +25,7 @@
 #define CTBYTES  HYDRO_INTERNAL_CTBYTES
 #define EKBYTES  HYDRO_INTERNAL_EKBYTES
 #define PKBYTES  HYDRO_KX_PUBLICKEYBYTES
+#define UOVBYTES HYDRO_SIGN_PUBLICKEYBYTES
 
 #define COEFFICIENTS 768
 
@@ -32,6 +33,7 @@
 #define BAD_COUNTS(SIZE) { 0, SIZE_MAX / (SIZE) + 1 }
 
 static const char    ctx[]         = "test_pq_";
+static const char    sign_ctx[]    = "test_uov";
 static const uint8_t bad_suites[]  = { OTHER_SUITE_ID, 0, 0x81 }; /* the last two don't exist */
 static const size_t  no_peer_index = SIZE_MAX;
 
@@ -39,6 +41,8 @@ static const size_t  no_peer_index = SIZE_MAX;
 static hydro_kx_keypair alice;
 static hydro_kx_keypair bob;
 static hydro_kx_keypair mallory;
+
+static hydro_sign_keypair signer;
 
 static uint8_t psk[HYDRO_KEYBYTES];
 static uint8_t psk2[HYDRO_KEYBYTES]; /* In the run without a psk, for the patterns that need one */
@@ -1280,6 +1284,162 @@ test_kx_anonymous_client(void)
     check_admitted(&pending, &pair, 0);
 }
 
+typedef enum verify_form { VERIFY, VERIFY_STREAM, VERIFY_EXPANDED, VERIFY_FORMS } verify_form;
+
+/* Too large for the stack. */
+static hydro_sign_pk_expanded exp_pk;
+static hydro_sign_sk_expanded exp_sk;
+static hydro_sign_keypair     sign_kp;
+
+static void
+stream(hydro_sign_state *state, const uint8_t *m, size_t mlen, const char *stream_ctx)
+{
+    const size_t step = mlen / 3 + 1;
+    size_t       i;
+
+    CHECK(hydro_sign_init(state, stream_ctx) == 0);
+    for (i = 0; i < mlen; i += step) {
+        CHECK(hydro_sign_update(state, &m[i], mlen - i < step ? mlen - i : step) == 0);
+    }
+}
+
+static int
+verify_as(verify_form how, const uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, size_t mlen,
+          const char *verify_ctx, const uint8_t pk[UOVBYTES])
+{
+    static hydro_sign_pk_expanded expanded;
+    hydro_sign_state              state;
+    int                           ret;
+
+    switch (how) {
+    case VERIFY:
+        return hydro_sign_verify(csig, HYDRO_SIGN_BYTES, m, mlen, verify_ctx, pk);
+    case VERIFY_STREAM:
+        stream(&state, m, mlen, verify_ctx);
+        ret = hydro_sign_final_verify(&state, csig, HYDRO_SIGN_BYTES, pk);
+        CHECK_AT(is_filled(&state, 0, sizeof state), at);
+        return ret;
+    default:
+        if (hydro_sign_expand_pk(&expanded, pk) != 0) {
+            return -1;
+        }
+        return hydro_sign_verify_expanded(csig, HYDRO_SIGN_BYTES, m, mlen, verify_ctx, &expanded);
+    }
+}
+
+static void
+check_signature(const uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, size_t mlen,
+                const uint8_t pk[UOVBYTES])
+{
+    verify_form how;
+
+    for (how = VERIFY; how < VERIFY_FORMS; how++) {
+        CHECK_WORKS(verify_as(how, csig, m, mlen, sign_ctx, pk));
+    }
+}
+
+static void
+check_no_signature(const uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, size_t mlen,
+                   const uint8_t pk[UOVBYTES])
+{
+    verify_form how;
+
+    for (how = VERIFY; how < VERIFY_FORMS; how++) {
+        CHECK_REJECTED(verify_as(how, csig, m, mlen, sign_ctx, pk));
+    }
+}
+
+static void
+test_sign_keys(void)
+{
+    static const size_t       corrupted[] = { 0, 5, 36, 37, 68 };
+    static hydro_sign_keypair renamed;
+    hydro_sign_secret_key     sk;
+    uint8_t                   csig[HYDRO_SIGN_BYTES];
+    size_t                    i;
+
+    hydro_sign_keygen(&sign_kp);
+    hydro_sign_keygen(&renamed);
+    CHECK(memcmp(&sign_kp.pk[HYDRO_HEADERBYTES], &renamed.pk[HYDRO_HEADERBYTES],
+                 HYDRO_INTERNAL_UOV_PKSEEDBYTES) != 0);
+
+    memcpy(&renamed, &signer, sizeof renamed);
+    hydro_sign_set_key_id(&renamed, 0x12345678);
+    CHECK(renamed.pk[0] == HYDRO_SUITE_ID && memcmp(&renamed.pk[1], "\x78\x56\x34\x12", 4) == 0);
+    CHECK(memcmp(renamed.sk.bytes, renamed.pk, HYDRO_HEADERBYTES) == 0);
+    memcpy(&sign_kp, &renamed, sizeof sign_kp);
+    memset(sign_kp.pk, FILLER, sizeof sign_kp.pk);
+    CHECK_WORKS(hydro_sign_sk_to_keypair(&sign_kp, &sign_kp.sk));
+    CHECK(memcmp(&sign_kp, &renamed, sizeof sign_kp) == 0);
+
+    for (i = 0; i < COUNT(corrupted); i++) {
+        at = (long) corrupted[i];
+        memcpy(&sk, &signer.sk, sizeof sk);
+        flip(sk.bytes, corrupted[i]);
+        memcpy(&sign_kp.sk, &sk, sizeof sk);
+        watch(&sign_kp, sizeof sign_kp);
+        watch(&exp_sk, sizeof exp_sk);
+        expect_zeros(&sign_kp, sizeof sign_kp);
+        CHECK_REJECTED(hydro_sign_sk_to_keypair(&sign_kp, &sign_kp.sk));
+        expect_zeros(&exp_sk, sizeof exp_sk);
+        CHECK_REJECTED(hydro_sign_expand_sk(&exp_sk, &sk));
+        unwatch();
+        /* The digest of a secret key is not checked before signing. */
+        if (corrupted[i] > 0) {
+            CHECK_WORKS(hydro_sign_create(csig, message, 100, sign_ctx, &sk));
+            CHECK_REJECTED(verify_as(VERIFY, csig, message, 100, sign_ctx, signer.pk));
+        }
+    }
+}
+
+static void
+test_sign_other_suites(void)
+{
+    hydro_sign_secret_key sk;
+    hydro_sign_state      state;
+    uint8_t               msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];
+    uint8_t               csig[HYDRO_SIGN_BYTES];
+    uint8_t               forged[HYDRO_SIGN_BYTES];
+    size_t                i;
+
+    hydro_internal_sign_hash(msg_digest, message, 100, sign_ctx);
+    CHECK(hydro_internal_uov_create(csig, signer.sk.bytes, msg_digest, NULL) >= 0);
+    check_signature(csig, message, 100, signer.pk);
+
+    CHECK_WORKS(hydro_sign_expand_sk(&exp_sk, &signer.sk));
+    memcpy(&sign_kp, &signer, sizeof sign_kp);
+    memcpy(&sk, &signer.sk, sizeof sk);
+    for (i = 0; i < COUNT(bad_suites); i++) {
+        at               = (long) i;
+        sk.bytes[0]      = bad_suites[i];
+        exp_sk.header[0] = bad_suites[i];
+        stream(&state, message, 100, sign_ctx);
+        watch(csig, sizeof csig);
+        watch(&state, sizeof state);
+        expect_zeros(csig, sizeof csig);
+        CHECK_REJECTED(hydro_sign_create(csig, message, 100, sign_ctx, &sk));
+        expect_zeros(csig, sizeof csig);
+        expect_zeros(&state, sizeof state);
+        CHECK_REJECTED(hydro_sign_final_create(&state, csig, &sk));
+        expect_zeros(csig, sizeof csig);
+        CHECK_REJECTED(hydro_sign_create_expanded(csig, message, 100, sign_ctx, &exp_sk));
+        unwatch();
+
+        /* This signature would be valid if keys of another suite were. */
+        CHECK(hydro_internal_uov_create(forged, sk.bytes, msg_digest, NULL) >= 0);
+        sign_kp.pk[0] = bad_suites[i];
+        check_no_signature(forged, message, 100, sign_kp.pk);
+        CHECK_WORKS(hydro_sign_expand_pk(&exp_pk, signer.pk));
+        exp_pk.header[0] = bad_suites[i];
+        CHECK_REJECTED(hydro_sign_verify_expanded(forged, sizeof forged, message, 100, sign_ctx,
+                                                  &exp_pk));
+        watch(&exp_pk, sizeof exp_pk);
+        expect_zeros(&exp_pk, sizeof exp_pk);
+        CHECK_REJECTED(hydro_sign_expand_pk(&exp_pk, sign_kp.pk));
+        unwatch();
+    }
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
@@ -1301,6 +1461,8 @@ static const test_case tests[] = {
     { "kx_server_keyring", .run_step = test_kx_server_keyring },
     { "kx_client_keyring", .run = test_kx_client_keyring },
     { "kx_anonymous_client", .run = test_kx_anonymous_client },
+    { "sign_keys", .run = test_sign_keys },
+    { "sign_other_suites", .run = test_sign_other_suites },
 };
 
 static void
