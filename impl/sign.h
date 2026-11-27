@@ -105,7 +105,7 @@ hydro_internal_sign_release(uint8_t csig[HYDRO_SIGN_BYTES], uint8_t candidate[HY
 static int
 hydro_internal_sign_message(uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, size_t mlen,
                             const char    ctx[HYDRO_CONTEXTBYTES],
-                            const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES])
+                            const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES], const uint8_t *o_p1_s)
 {
     uint8_t candidate[HYDRO_SIGN_BYTES];
     uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];
@@ -113,7 +113,7 @@ hydro_internal_sign_message(uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, si
 
     hydro_internal_sign_hash(msg_digest, m, mlen, ctx);
     counter = sk[0] == HYDRO_SUITE_ID
-                  ? hydro_internal_uov_create(candidate, sk, msg_digest)
+                  ? hydro_internal_uov_create(candidate, sk, msg_digest, o_p1_s)
                   : -1;
     hydro_internal_sign_hash(msg_digest, m, mlen, ctx);
 
@@ -127,7 +127,8 @@ hydro_sign_create(uint8_t csig[HYDRO_SIGN_BYTES], const void *m, size_t mlen,
     if (csig == NULL || (m == NULL && mlen > 0) || ctx == NULL || sk == NULL) {
         return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
     }
-    return hydro_internal_sign_message(csig, hydro_internal_in(m, mlen), mlen, ctx, sk->bytes);
+    return hydro_internal_sign_message(csig, hydro_internal_in(m, mlen), mlen, ctx, sk->bytes,
+                                       NULL);
 }
 
 static int
@@ -224,7 +225,7 @@ hydro_sign_final_create(hydro_sign_state *state, uint8_t csig[HYDRO_SIGN_BYTES],
     }
     hydro_internal_hash_finish(&state->hash_st, msg_digest, sizeof msg_digest);
     counter = sk->bytes[0] == HYDRO_SUITE_ID
-                  ? hydro_internal_uov_create(candidate, sk->bytes, msg_digest)
+                  ? hydro_internal_uov_create(candidate, sk->bytes, msg_digest, NULL)
                   : -1;
 
     return hydro_internal_sign_release(csig, candidate, sk->bytes, msg_digest, counter);
@@ -283,6 +284,71 @@ hydro_sign_expand_pk(hydro_sign_pk_expanded *exp_pk, const uint8_t pk[HYDRO_SIGN
     exp_pk->initialized = 1;
 
     return 0;
+}
+
+int
+hydro_sign_expand_sk(hydro_sign_sk_expanded *exp_sk, const hydro_sign_secret_key *sk)
+{
+    hydro_internal_uov_stream stream;
+    uint8_t                   pk_seed[HYDRO_INTERNAL_UOV_PKSEEDBYTES];
+    uint8_t                   pk_digest[32];
+    uint8_t                  *o;
+    uint8_t                  *p1;
+    uint8_t                  *s;
+    bool                      ok = false;
+
+    if (exp_sk == NULL || sk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    o  = exp_sk->o_p1_s;
+    p1 = &exp_sk->o_p1_s[HYDRO_INTERNAL_UOV_SK_P1];
+    s  = &exp_sk->o_p1_s[HYDRO_INTERNAL_UOV_SK_S];
+
+    if (sk->bytes[0] == HYDRO_SUITE_ID) {
+        /* P3 is only needed to check the key, and `s` is large enough for it. */
+        hydro_internal_uov_public(pk_seed, s, &sk->bytes[HYDRO_INTERNAL_UOV_SK_SEED]);
+        hydro_internal_uov_pk_digest(pk_digest, pk_seed, s);
+        ok = hydro_internal_verdict(
+            hydro_internal_ct_equal(pk_digest, &sk->bytes[HYDRO_INTERNAL_UOV_SK_DIGEST],
+                                    sizeof pk_digest));
+    }
+    if (ok) {
+        hydro_internal_memcpy(exp_sk->header, sk->bytes, HYDRO_HEADERBYTES);
+        hydro_internal_memcpy(exp_sk->sk_seed, &sk->bytes[HYDRO_INTERNAL_UOV_SK_SEED], 32);
+        hydro_internal_memcpy(exp_sk->pk_digest, &sk->bytes[HYDRO_INTERNAL_UOV_SK_DIGEST], 32);
+        hydro_internal_uov_expand_seed(pk_seed, o, exp_sk->sk_seed);
+        hydro_internal_uov_stream_start(&stream, pk_seed);
+        hydro_internal_uov_stream_read(&stream, p1,
+                                       HYDRO_INTERNAL_UOV_P1BYTES + HYDRO_INTERNAL_UOV_P2BYTES, 0);
+        hydro_internal_uov_expand_s(s, p1, o);
+        exp_sk->initialized = 1;
+    } else {
+        HYDRO_INTERNAL_WIPE_OBJECT(exp_sk);
+    }
+    return ok ? 0 : -1;
+}
+
+int
+hydro_sign_create_expanded(uint8_t csig[HYDRO_SIGN_BYTES], const void *m, size_t mlen,
+                           const char ctx[HYDRO_CONTEXTBYTES], const hydro_sign_sk_expanded *exp_sk)
+{
+    uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES];
+    int     ret;
+
+    if (csig == NULL || (m == NULL && mlen > 0) || ctx == NULL || exp_sk == NULL) {
+        return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
+    }
+    if (exp_sk->initialized != 1) {
+        return HYDRO_INTERNAL_MISUSE(BAD_STATE);
+    }
+    hydro_internal_memcpy(sk, exp_sk->header, HYDRO_HEADERBYTES);
+    hydro_internal_memcpy(&sk[HYDRO_INTERNAL_UOV_SK_SEED], exp_sk->sk_seed, 32);
+    hydro_internal_memcpy(&sk[HYDRO_INTERNAL_UOV_SK_DIGEST], exp_sk->pk_digest, 32);
+    ret = hydro_internal_sign_message(csig, hydro_internal_in(m, mlen), mlen, ctx, sk,
+                                      exp_sk->o_p1_s);
+    hydro_internal_wipe(sk, sizeof sk);
+
+    return ret;
 }
 
 int

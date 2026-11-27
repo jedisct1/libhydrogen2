@@ -866,8 +866,27 @@ typedef struct hydro_sign_pk_expanded {
     uint8_t initialized;
 } hydro_sign_pk_expanded;
 
+typedef struct hydro_sign_sk_expanded {
+    uint8_t header[HYDRO_HEADERBYTES];
+    uint8_t sk_seed[32];
+    uint8_t pk_digest[32];
+    uint8_t o_p1_s[348672];
+    uint8_t initialized;
+} hydro_sign_sk_expanded;
+
 int hydro_sign_expand_pk(hydro_sign_pk_expanded *exp_pk,
                          const uint8_t           pk[HYDRO_SIGN_PUBLICKEYBYTES])
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_sign_expand_sk(hydro_sign_sk_expanded      *exp_sk,
+                         const hydro_sign_secret_key *sk)
+    HYDRO_WARN_UNUSED_RESULT;
+
+int hydro_sign_create_expanded(uint8_t                       csig[HYDRO_SIGN_BYTES],
+                               const void                   *m,
+                               size_t                        mlen,
+                               const char                    ctx[HYDRO_CONTEXTBYTES],
+                               const hydro_sign_sk_expanded *exp_sk)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_sign_verify_expanded(const uint8_t                *csig,

@@ -36,6 +36,10 @@
 #define HYDRO_INTERNAL_UOV_SIG_W     HYDRO_HEADERBYTES
 #define HYDRO_INTERNAL_UOV_SIG_SALT  (HYDRO_HEADERBYTES + HYDRO_INTERNAL_UOV_WBYTES)
 
+#define HYDRO_INTERNAL_UOV_SK_P1     HYDRO_INTERNAL_UOV_OBYTES
+#define HYDRO_INTERNAL_UOV_SK_S      (HYDRO_INTERNAL_UOV_SK_P1 + HYDRO_INTERNAL_UOV_P1BYTES)
+#define HYDRO_INTERNAL_UOV_OP1SBYTES (HYDRO_INTERNAL_UOV_SK_S + HYDRO_INTERNAL_UOV_P2BYTES)
+
 /* How much of P1 and P2 is computed at once. */
 #define HYDRO_INTERNAL_UOV_BUFBYTES (HYDRO_INTERNAL_MAX_WAYS * HYDRO_INTERNAL_BLOCKBYTES)
 
@@ -356,6 +360,9 @@ hydro_internal_uov_attempt(uint8_t       w[HYDRO_INTERNAL_UOV_WBYTES],
 HYDRO_INTERNAL_STATIC_ASSERT(uov_p123,
                              sizeof(((hydro_sign_pk_expanded *) 0)->p123) ==
                                  HYDRO_INTERNAL_UOV_P123BYTES);
+HYDRO_INTERNAL_STATIC_ASSERT(uov_o_p1_s,
+                             sizeof(((hydro_sign_sk_expanded *) 0)->o_p1_s) ==
+                                 HYDRO_INTERNAL_UOV_OP1SBYTES);
 
 static void
 hydro_internal_uov_add_stored_p1(hydro_internal_gfsum *total,
@@ -395,13 +402,80 @@ hydro_internal_uov_evaluate_expanded(uint8_t       y[HYDRO_INTERNAL_GFVEC_BYTES]
     hydro_internal_gfvec_store(y, &v);
 }
 
+static HYDRO_INTERNAL_NOINLINE uint32_t
+hydro_internal_uov_attempt_expanded(uint8_t       w[HYDRO_INTERNAL_UOV_WBYTES],
+                                    const uint8_t y[HYDRO_INTERNAL_GFVEC_BYTES],
+                                    const uint8_t v[HYDRO_INTERNAL_UOV_VBYTES],
+                                    const uint8_t o_p1_s[HYDRO_INTERNAL_UOV_OP1SBYTES])
+{
+    const uint32_t zero = hydro_internal_optblocker;
+    uint8_t                w_without_oil[HYDRO_INTERNAL_UOV_WBYTES];
+    hydro_internal_gfvec   l[HYDRO_INTERNAL_UOV_O];
+    hydro_internal_gfsum   constant;
+    hydro_internal_gfsum   sum;
+    hydro_internal_gfvec   entry;
+    size_t                 row, col;
+    uint32_t               ok;
+
+    hydro_internal_memset(w_without_oil, 0, sizeof w_without_oil);
+    hydro_internal_memcpy(w_without_oil, v, HYDRO_INTERNAL_UOV_VBYTES);
+    hydro_internal_gfsum_init(&constant);
+    hydro_internal_uov_add_stored_p1(&constant, &o_p1_s[HYDRO_INTERNAL_UOV_SK_P1], w_without_oil);
+    for (col = 0; col < HYDRO_INTERNAL_UOV_O; col++) {
+        hydro_internal_gfsum_init(&sum);
+        for (row = 0; row < HYDRO_INTERNAL_UOV_V; row++) {
+            hydro_internal_gfvec_load(
+                &entry, &o_p1_s[HYDRO_INTERNAL_UOV_SK_S +
+                                HYDRO_INTERNAL_GFVEC_BYTES * (HYDRO_INTERNAL_UOV_O * row + col)]);
+            hydro_internal_gfsum_add(&sum, &entry,
+                                     hydro_internal_gf_get(v, HYDRO_INTERNAL_UOV_VBYTES, row),
+                                     zero);
+        }
+        hydro_internal_gfsum_value(&l[col], &sum);
+    }
+    ok = hydro_internal_uov_find_oil(w, l, &constant, y, v, o_p1_s);
+    hydro_internal_wipe(w_without_oil, sizeof w_without_oil);
+    HYDRO_INTERNAL_WIPE_OBJECT(&l);
+
+    return ok;
+}
+
+/* S = (P1 + P1^T) * O + P2. `s` contains P2 before the call. */
+static void
+hydro_internal_uov_expand_s(uint8_t       s[HYDRO_INTERNAL_UOV_P2BYTES],
+                            const uint8_t p1[HYDRO_INTERNAL_UOV_P1BYTES],
+                            const uint8_t o[HYDRO_INTERNAL_UOV_OBYTES])
+{
+    const uint32_t zero = hydro_internal_optblocker;
+    hydro_internal_gfmultiples multiples;
+    hydro_internal_gfvec       v;
+    size_t                     row, col, i;
+
+    for (row = 0; row < HYDRO_INTERNAL_UOV_V; row++) {
+        for (col = row + 1; col < HYDRO_INTERNAL_UOV_V; col++) {
+            hydro_internal_gfvec_load(
+                &v, &p1[hydro_internal_uov_upper_offset(HYDRO_INTERNAL_UOV_V, row, col)]);
+            hydro_internal_gf_multiples(&multiples, &v);
+            for (i = 0; i < HYDRO_INTERNAL_UOV_O; i++) {
+                hydro_internal_gfvec_add_multiple_to(
+                    &s[HYDRO_INTERNAL_GFVEC_BYTES * (HYDRO_INTERNAL_UOV_O * row + i)], &multiples,
+                    hydro_internal_uov_o_get(o, col, i), zero);
+                hydro_internal_gfvec_add_multiple_to(
+                    &s[HYDRO_INTERNAL_GFVEC_BYTES * (HYDRO_INTERNAL_UOV_O * col + i)], &multiples,
+                    hydro_internal_uov_o_get(o, row, i), zero);
+            }
+        }
+    }
+}
+
 #endif /* !HYDRO_NO_UOV_EXPANDED */
 
 /* Returns the counter that worked, or -1. */
 static int
-hydro_internal_uov_create(uint8_t       csig[HYDRO_SIGN_BYTES],
-                          const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES],
-                          const uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES])
+hydro_internal_uov_create(uint8_t        csig[HYDRO_SIGN_BYTES],
+                          const uint8_t  sk[HYDRO_SIGN_SECRETKEYBYTES],
+                          const uint8_t  msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES],
+                          const uint8_t *o_p1_s)
 {
     uint8_t  rnd[16];
     uint8_t  y[HYDRO_INTERNAL_GFVEC_BYTES];
@@ -417,8 +491,18 @@ hydro_internal_uov_create(uint8_t       csig[HYDRO_SIGN_BYTES],
     for (counter = 0; counter < HYDRO_INTERNAL_UOV_MAX_ATTEMPTS; counter++) {
         hydro_internal_uov_vinegar(v, sk, msg_digest, &csig[HYDRO_INTERNAL_UOV_SIG_SALT],
                                    (uint8_t) counter);
+#ifndef HYDRO_NO_UOV_EXPANDED
+        if (o_p1_s != NULL) {
+            ok = hydro_internal_uov_attempt_expanded(&csig[HYDRO_INTERNAL_UOV_SIG_W], y, v, o_p1_s);
+        } else {
+            ok = hydro_internal_uov_attempt(&csig[HYDRO_INTERNAL_UOV_SIG_W], y, v,
+                                            &sk[HYDRO_INTERNAL_UOV_SK_SEED]);
+        }
+#else
+        (void) o_p1_s;
         ok = hydro_internal_uov_attempt(&csig[HYDRO_INTERNAL_UOV_SIG_W], y, v,
                                         &sk[HYDRO_INTERNAL_UOV_SK_SEED]);
+#endif
         /* The number of attempts doesn't say anything about the key. */
         if (hydro_internal_verdict(ok)) {
             break;
