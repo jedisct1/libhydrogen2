@@ -1,5 +1,5 @@
 /*
- * How the KEM and the handshakes behave: errors, wiping, order of the steps and keyrings.
+ * How the KEM, the handshakes and the signatures behave: errors, wiping, order of the steps, keyrings and faults.
  * test_vectors.c checks the bytes they output.
  *
  * This includes the library to act as peers that don't follow the rules.
@@ -43,6 +43,7 @@ static hydro_kx_keypair bob;
 static hydro_kx_keypair mallory;
 
 static hydro_sign_keypair signer;
+static hydro_sign_keypair other_signer;
 
 static uint8_t psk[HYDRO_KEYBYTES];
 static uint8_t psk2[HYDRO_KEYBYTES]; /* In the run without a psk, for the patterns that need one */
@@ -139,6 +140,16 @@ make_kx_keypair(hydro_kx_keypair *kp, uint8_t n, uint32_t key_id)
     memset(seed, n, sizeof seed);
     hydro_kx_keygen_deterministic(kp, seed);
     hydro_kx_set_key_id(kp, key_id);
+}
+
+static void
+make_sign_keypair(hydro_sign_keypair *kp, uint8_t n, uint32_t key_id)
+{
+    uint8_t seed[HYDRO_SEEDBYTES];
+
+    memset(seed, n, sizeof seed);
+    hydro_sign_keygen_deterministic(kp, seed);
+    hydro_sign_set_key_id(kp, key_id);
 }
 
 static void
@@ -1284,12 +1295,15 @@ test_kx_anonymous_client(void)
     check_admitted(&pending, &pair, 0);
 }
 
+typedef enum sign_form { SIGN, SIGN_STREAM, SIGN_EXPANDED, SIGN_FORMS } sign_form;
+
 typedef enum verify_form { VERIFY, VERIFY_STREAM, VERIFY_EXPANDED, VERIFY_FORMS } verify_form;
 
 /* Too large for the stack. */
 static hydro_sign_pk_expanded exp_pk;
 static hydro_sign_sk_expanded exp_sk;
 static hydro_sign_keypair     sign_kp;
+static uint8_t                sign_pks[4 * UOVBYTES];
 
 static void
 stream(hydro_sign_state *state, const uint8_t *m, size_t mlen, const char *stream_ctx)
@@ -1300,6 +1314,25 @@ stream(hydro_sign_state *state, const uint8_t *m, size_t mlen, const char *strea
     CHECK(hydro_sign_init(state, stream_ctx) == 0);
     for (i = 0; i < mlen; i += step) {
         CHECK(hydro_sign_update(state, &m[i], mlen - i < step ? mlen - i : step) == 0);
+    }
+}
+
+static int
+sign_as(sign_form how, uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, size_t mlen)
+{
+    hydro_sign_state state;
+    int              ret;
+
+    switch (how) {
+    case SIGN:
+        return hydro_sign_create(csig, m, mlen, sign_ctx, &signer.sk);
+    case SIGN_STREAM:
+        stream(&state, m, mlen, sign_ctx);
+        ret = hydro_sign_final_create(&state, csig, &signer.sk);
+        CHECK_AT(is_filled(&state, 0, sizeof state), at);
+        return ret;
+    default:
+        return hydro_sign_create_expanded(csig, m, mlen, sign_ctx, &exp_sk);
     }
 }
 
@@ -1346,6 +1379,28 @@ check_no_signature(const uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, size_
 
     for (how = VERIFY; how < VERIFY_FORMS; how++) {
         CHECK_REJECTED(verify_as(how, csig, m, mlen, sign_ctx, pk));
+    }
+}
+
+static void
+test_sign_forms(void)
+{
+    static const size_t lengths[] = { 0, 1, 127, 128, 8191, 8192, 8193, sizeof message };
+    uint8_t             csig[HYDRO_SIGN_BYTES + 1];
+    sign_form           how;
+    size_t              i;
+
+    CHECK_WORKS(hydro_sign_expand_sk(&exp_sk, &signer.sk));
+    for (i = 0; i < COUNT(lengths); i++) {
+        const uint8_t *m = lengths[i] > 0 ? message : NULL;
+
+        at = (long) lengths[i];
+        for (how = SIGN; how < SIGN_FORMS; how++) {
+            csig[HYDRO_SIGN_BYTES] = FILLER;
+            CHECK_WORKS(sign_as(how, csig, m, lengths[i]));
+            CHECK_AT(csig[HYDRO_SIGN_BYTES] == FILLER, at);
+            check_signature(csig, m, lengths[i], signer.pk);
+        }
     }
 }
 
@@ -1440,6 +1495,136 @@ test_sign_other_suites(void)
     }
 }
 
+/* Keys that have the same ID as the right one are tried too, wherever they are. */
+static void
+test_sign_keyring(void)
+{
+    hydro_sign_state after_message, state;
+    uint8_t          csig[HYDRO_SIGN_BYTES];
+    size_t           position, i;
+
+    CHECK_WORKS(hydro_sign_create(csig, message, 100, sign_ctx, &signer.sk));
+    stream(&after_message, message, 100, sign_ctx);
+    make_sign_keypair(&sign_kp, 'x', hydro_header_key_id(signer.pk));
+    for (position = 0; position <= 4; position++) {
+        const int ret = position < 4 ? 0 : -1;
+
+        at = (long) position;
+        for (i = 0; i < 4; i++) {
+            memcpy(&sign_pks[i * UOVBYTES], i % 2 == 0 ? sign_kp.pk : other_signer.pk, UOVBYTES);
+        }
+        memcpy(&sign_pks[UOVBYTES], signer.pk, UOVBYTES);
+        sign_pks[UOVBYTES] = OTHER_SUITE_ID;
+        if (position < 4) {
+            memcpy(&sign_pks[position * UOVBYTES], signer.pk, UOVBYTES);
+        }
+        CHECK_AT(hydro_sign_verify_keyring(csig, sizeof csig, message, 100, sign_ctx, sign_pks,
+                                           4) == ret, at);
+        state = after_message;
+        CHECK_AT(hydro_sign_final_verify_keyring(&state, csig, sizeof csig, sign_pks, 4) == ret,
+                 at);
+        if (position > 0 && position < 4) {
+            CHECK_REJECTED(hydro_sign_verify_keyring(csig, sizeof csig, message, 100, sign_ctx,
+                                                     sign_pks, position));
+        }
+    }
+}
+
+static void
+test_sign_misuse(void)
+{
+    static const size_t  bad_lengths[] = BAD_LENGTHS(HYDRO_SIGN_BYTES);
+    static const size_t  bad_counts[]  = BAD_COUNTS(UOVBYTES);
+    const size_t         siglen        = HYDRO_SIGN_BYTES;
+    const uint8_t *const pk            = signer.pk;
+    hydro_sign_state     state;
+    uint8_t              csig[HYDRO_SIGN_BYTES];
+    uint8_t             *short_csig;
+    size_t               i;
+
+    CHECK_WORKS(hydro_sign_create(csig, "m", 1, sign_ctx, &signer.sk));
+    CHECK_WORKS(hydro_sign_expand_pk(&exp_pk, pk));
+    CHECK_WORKS(hydro_sign_expand_sk(&exp_sk, &signer.sk));
+    short_csig = copy_of(csig, 1);
+    stream(&state, message, 100, sign_ctx);
+    watch(csig, sizeof csig);
+    watch(&state, sizeof state);
+    watch(&sign_kp, sizeof sign_kp);
+    watch(&exp_pk, sizeof exp_pk);
+    watch(&exp_sk, sizeof exp_sk);
+
+    for (i = 0; i < 4; i++) {
+        uint8_t *const                     s   = i == 0 ? NULL : csig;
+        const char *const                  m   = i == 1 ? NULL : "m";
+        const char *const                  c   = i == 2 ? NULL : sign_ctx;
+        const hydro_sign_secret_key *const sk  = i == 3 ? NULL : &signer.sk;
+        const uint8_t *const               pks = i == 3 ? NULL : pk;
+
+        at = (long) i;
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_create(s, m, 1, c, sk));
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_create_expanded(s, m, 1, c, i == 3 ? NULL : &exp_sk));
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_verify(s, siglen, m, 1, c, pks));
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_verify_keyring(s, siglen, m, 1, c, pks, 1));
+        CHECK_MISUSE(BAD_ARGUMENT,
+                     hydro_sign_verify_expanded(s, siglen, m, 1, c, i == 3 ? NULL : &exp_pk));
+    }
+    for (i = 0; i < 3; i++) {
+        hydro_sign_state *const st  = i == 0 ? NULL : &state;
+        uint8_t *const          s   = i == 1 ? NULL : csig;
+        const uint8_t *const    pks = i == 2 ? NULL : pk;
+
+        at = (long) (10 + i);
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_final_create(st, s, i == 2 ? NULL : &signer.sk));
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_final_verify(st, s, siglen, pks));
+        CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_final_verify_keyring(st, s, siglen, pks, 1));
+    }
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_init(NULL, sign_ctx));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_init(&state, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_update(NULL, "m", 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_update(&state, NULL, 1));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_sk_to_keypair(NULL, &signer.sk));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_sk_to_keypair(&sign_kp, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_expand_pk(NULL, pk));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_expand_pk(&exp_pk, NULL));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_expand_sk(NULL, &signer.sk));
+    CHECK_MISUSE(BAD_ARGUMENT, hydro_sign_expand_sk(&exp_sk, NULL));
+
+    for (i = 0; i < COUNT(bad_lengths); i++) {
+        const size_t len = bad_lengths[i];
+
+        at = (long) i;
+        CHECK_REFUSED(hydro_sign_verify(short_csig, len, "m", 1, sign_ctx, pk));
+        CHECK_REFUSED(hydro_sign_verify_keyring(short_csig, len, "m", 1, sign_ctx, pk, 1));
+        CHECK_REFUSED(hydro_sign_verify_expanded(short_csig, len, "m", 1, sign_ctx, &exp_pk));
+        CHECK_REFUSED(hydro_sign_final_verify(&state, short_csig, len, pk));
+        CHECK_REFUSED(hydro_sign_final_verify_keyring(&state, short_csig, len, pk, 1));
+    }
+    for (i = 0; i < COUNT(bad_counts); i++) {
+        const size_t count = bad_counts[i];
+
+        at = (long) i;
+        CHECK_MISUSE(BAD_ARGUMENT,
+                     hydro_sign_verify_keyring(csig, siglen, "m", 1, sign_ctx, pk, count));
+        CHECK_MISUSE(BAD_ARGUMENT,
+                     hydro_sign_final_verify_keyring(&state, csig, siglen, pk, count));
+    }
+    unwatch();
+    free(short_csig);
+
+    memset(&state, 0, sizeof state);
+    exp_pk.initialized = 0;
+    exp_sk.initialized = 0;
+    watch(csig, sizeof csig);
+    watch(&state, sizeof state);
+    CHECK_MISUSE(BAD_STATE, hydro_sign_update(&state, "m", 1));
+    CHECK_MISUSE(BAD_STATE, hydro_sign_final_create(&state, csig, &signer.sk));
+    CHECK_MISUSE(BAD_STATE, hydro_sign_final_verify(&state, csig, siglen, pk));
+    CHECK_MISUSE(BAD_STATE, hydro_sign_final_verify_keyring(&state, csig, siglen, pk, 1));
+    CHECK_MISUSE(BAD_STATE, hydro_sign_create_expanded(csig, "m", 1, sign_ctx, &exp_sk));
+    CHECK_MISUSE(BAD_STATE, hydro_sign_verify_expanded(csig, siglen, "m", 1, sign_ctx, &exp_pk));
+    unwatch();
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
@@ -1461,8 +1646,11 @@ static const test_case tests[] = {
     { "kx_server_keyring", .run_step = test_kx_server_keyring },
     { "kx_client_keyring", .run = test_kx_client_keyring },
     { "kx_anonymous_client", .run = test_kx_anonymous_client },
+    { "sign_forms", .run = test_sign_forms },
     { "sign_keys", .run = test_sign_keys },
     { "sign_other_suites", .run = test_sign_other_suites },
+    { "sign_keyring", .run = test_sign_keyring },
+    { "sign_misuse", .run = test_sign_misuse },
 };
 
 static void
@@ -1504,6 +1692,8 @@ main(int argc, char *argv[])
     make_kx_keypair(&alice, 'a', 0xa11ce);
     make_kx_keypair(&bob, 'b', 0xb0b);
     make_kx_keypair(&mallory, 'm', 0xbad);
+    make_sign_keypair(&signer, 's', 0x516e);
+    make_sign_keypair(&other_signer, 'o', 0x07e6);
     restart_drbg(0); /* The tests use another seed, or they could make the same sessions again. */
     play(&first_run, psk);
     play(&second_run, psk);
