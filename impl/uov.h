@@ -57,6 +57,26 @@ HYDRO_INTERNAL_STATIC_ASSERT(uov_p2_start,
 
 #include "uov_hash.h"
 
+#ifdef HYDRO_TEST_HOOKS
+#    define HYDRO_INTERNAL_UOV_FAULT_O 1
+#    define HYDRO_INTERNAL_UOV_FAULT_Y 2
+#    define HYDRO_INTERNAL_UOV_FAULT_V 3
+#    define HYDRO_INTERNAL_UOV_FAULT_L 4
+
+int hydro_internal_test_uov_fault = 0;
+
+#    define HYDRO_INTERNAL_UOV_FAULT(WHERE, X)                              \
+        do {                                                                \
+            if (hydro_internal_test_uov_fault == (WHERE)) {                 \
+                (X) ^= 1U;                                                  \
+            }                                                               \
+        } while (0)
+#else
+#    define HYDRO_INTERNAL_UOV_FAULT(WHERE, X) \
+        do {                                   \
+        } while (0)
+#endif
+
 /* Reads P1, then P2. */
 typedef struct hydro_internal_uov_reader {
     hydro_internal_uov_stream stream;
@@ -268,6 +288,7 @@ hydro_internal_uov_find_oil(uint8_t                     w[HYDRO_INTERNAL_UOV_WBY
     uint32_t             ok;
     size_t               i;
 
+    HYDRO_INTERNAL_UOV_FAULT(HYDRO_INTERNAL_UOV_FAULT_L, l[0].lanes[0]);
     hydro_internal_gfsum_value(&rhs, constant);
     for (i = 0; i < HYDRO_INTERNAL_UOV_O; i++) {
         x[i] = (uint8_t) (hydro_internal_gfvec_get(&rhs, i) ^
@@ -304,6 +325,7 @@ hydro_internal_uov_attempt(uint8_t       w[HYDRO_INTERNAL_UOV_WBYTES],
     uint32_t                  ok;
 
     hydro_internal_uov_expand_seed(pk_seed, o, sk_seed);
+    HYDRO_INTERNAL_UOV_FAULT(HYDRO_INTERNAL_UOV_FAULT_O, o[0]);
     hydro_internal_uov_reader_start(&reader, pk_seed, 0);
     hydro_internal_gfsum_init(&constant);
     for (col = 0; col < HYDRO_INTERNAL_UOV_V; col++) {
@@ -488,9 +510,11 @@ hydro_internal_uov_create(uint8_t        csig[HYDRO_SIGN_BYTES],
     hydro_internal_uov_salt(&csig[HYDRO_INTERNAL_UOV_SIG_SALT], rnd, sk, msg_digest);
     hydro_internal_uov_target(y, sk, &sk[HYDRO_INTERNAL_UOV_SK_DIGEST], msg_digest,
                               &csig[HYDRO_INTERNAL_UOV_SIG_SALT]);
+    HYDRO_INTERNAL_UOV_FAULT(HYDRO_INTERNAL_UOV_FAULT_Y, y[0]);
     for (counter = 0; counter < HYDRO_INTERNAL_UOV_MAX_ATTEMPTS; counter++) {
         hydro_internal_uov_vinegar(v, sk, msg_digest, &csig[HYDRO_INTERNAL_UOV_SIG_SALT],
                                    (uint8_t) counter);
+        HYDRO_INTERNAL_UOV_FAULT(HYDRO_INTERNAL_UOV_FAULT_V, v[0]);
 #ifndef HYDRO_NO_UOV_EXPANDED
         if (o_p1_s != NULL) {
             ok = hydro_internal_uov_attempt_expanded(&csig[HYDRO_INTERNAL_UOV_SIG_W], y, v, o_p1_s);
