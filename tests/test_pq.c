@@ -105,6 +105,27 @@ restart_drbg(uint8_t n)
         CHECK_AT(is_same_rng(), at); \
     } while (0)
 
+static void
+on_abort(int sig)
+{
+    (void) sig;
+    _exit(misuse_code == (int) HYDRO_MISUSE_BAD_ARGUMENT ? 0 : 1);
+}
+
+#define CHECK_ABORTS(CALL)                                         \
+    do {                                                           \
+        const pid_t child  = fork();                               \
+        int         status = -1;                                   \
+                                                                   \
+        if (child == 0) {                                          \
+            misuse_code = 0;                                       \
+            signal(SIGABRT, on_abort);                             \
+            CALL;                                                  \
+            _exit(1);                                              \
+        }                                                          \
+        CHECK(waitpid(child, &status, 0) == child && status == 0); \
+    } while (0)
+
 /*
  * A copy without anything after it, so that the sanitizers notice if too much is read.
  * Some are too short on purpose, and `volatile` prevents GCC from warning about them.
@@ -1721,6 +1742,63 @@ test_sign_misuse(void)
     unwatch();
 }
 
+/* An expanded key that changed in memory gives a right signature, or nothing. */
+static void
+test_sign_corrupted_expanded_key(void)
+{
+    uint8_t csig[HYDRO_SIGN_BYTES];
+    size_t  i;
+    int     detected = 0;
+
+    CHECK_WORKS(hydro_sign_expand_sk(&exp_sk, &signer.sk));
+    for (i = 0; i < sizeof exp_sk.o_p1_s; i = next_position(i, sizeof exp_sk.o_p1_s, 7919)) {
+        at = (long) i;
+        flip(exp_sk.o_p1_s, i);
+        memset(csig, FILLER, sizeof csig);
+        if (sign_as(SIGN_EXPANDED, csig, message, 100) == 0) {
+            CHECK_WORKS(verify_as(VERIFY, csig, message, 100, sign_ctx, signer.pk));
+        } else {
+            detected++;
+            CHECK_AT(is_filled(csig, 0, sizeof csig), at);
+        }
+        flip(exp_sk.o_p1_s, i);
+    }
+    CHECK(detected > 0);
+    memset(csig, FILLER, sizeof csig);
+    watch(csig, sizeof csig);
+    for (i = 0; i < sizeof exp_sk.sk_seed; i++) {
+        at = -(long) i;
+        flip(exp_sk.sk_seed, i);
+        expect_zeros(csig, sizeof csig);
+        CHECK_REJECTED(sign_as(SIGN_EXPANDED, csig, message, 100));
+        flip(exp_sk.sk_seed, i);
+    }
+
+    /* Nothing can be solved with this one, so every attempt fails. */
+    at = -100;
+    memset(exp_sk.o_p1_s, 0, sizeof exp_sk.o_p1_s);
+    expect_zeros(csig, sizeof csig);
+    CHECK_REJECTED(sign_as(SIGN_EXPANDED, csig, message, 100));
+    unwatch();
+}
+
+static void
+test_aborts(void)
+{
+    const uint8_t    seed[HYDRO_SEEDBYTES] = { 0 };
+    hydro_kx_keypair kp;
+
+    CHECK_ABORTS(hydro_kx_keygen(NULL));
+    CHECK_ABORTS(hydro_kx_keygen_deterministic(NULL, seed));
+    CHECK_ABORTS(hydro_kx_keygen_deterministic(&kp, NULL));
+    CHECK_ABORTS(hydro_kx_set_key_id(NULL, 1));
+    CHECK_ABORTS(hydro_kx_state_wipe(NULL));
+    CHECK_ABORTS(hydro_sign_keygen(NULL));
+    CHECK_ABORTS(hydro_sign_keygen_deterministic(NULL, seed));
+    CHECK_ABORTS(hydro_sign_keygen_deterministic(&sign_kp, NULL));
+    CHECK_ABORTS(hydro_sign_set_key_id(NULL, 1));
+}
+
 typedef struct test_case {
     const char *name;
     void (*run)(void);
@@ -1749,6 +1827,8 @@ static const test_case tests[] = {
     { "sign_almost_valid", .run = test_sign_almost_valid },
     { "sign_keyring", .run = test_sign_keyring },
     { "sign_misuse", .run = test_sign_misuse },
+    { "sign_corrupted_expanded_key", .run = test_sign_corrupted_expanded_key },
+    { "aborts", .run = test_aborts },
 };
 
 static void
