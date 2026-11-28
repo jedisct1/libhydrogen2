@@ -10,6 +10,7 @@ They return their outputs, raise HydroError instead of returning -1, and take a 
 """
 
 import copy
+import functools
 import os
 import struct
 from collections import namedtuple
@@ -1092,6 +1093,296 @@ def hydro_kx_nn_2(rng, packet1, ctx, psk):
 
 def hydro_kx_nn_3(state, packet2):
     return _nk_3(state, packet2, 0x41)
+
+
+UOV_V = 96
+UOV_O = 64
+UOV_BLOCK = 32
+UOV_BLOCK_BITS = 8 * UOV_BLOCK
+UOV_P1_BYTES = UOV_V * (UOV_V + 1) // 2 * UOV_BLOCK
+UOV_P2_BYTES = UOV_V * UOV_O * UOV_BLOCK
+UOV_O_BYTES = UOV_V // 2 * UOV_O
+
+
+@functools.lru_cache(maxsize=None)
+def _nibble_ones(nbytes):
+    return int.from_bytes(b"\x11" * nbytes, "little")
+
+
+def gf16_double(x, ones):
+    """Multiplies every nibble by 2, in the field where x^4 = x + 1."""
+    carry = x >> 3 & ones
+    return (x & 7 * ones) << 1 ^ carry ^ carry << 1
+
+
+def gf16_scale(x, a, ones):
+    out = 0
+    while a:
+        if a & 1:
+            out ^= x
+        x = gf16_double(x, ones)
+        a >>= 1
+    return out
+
+
+BLOCK_ONES = _nibble_ones(UOV_BLOCK)
+ROW_ONES = _nibble_ones(UOV_BLOCK * UOV_O)
+
+
+def unpack_nibbles(data):
+    return [n for byte in data for n in (byte & 15, byte >> 4)]
+
+
+def pack_nibbles(elements):
+    return bytes(elements[i] | elements[i + 1] << 4 for i in range(0, len(elements), 2))
+
+
+def _blocks(data):
+    return [
+        int.from_bytes(data[i:i + UOV_BLOCK], "little")
+        for i in range(0, len(data), UOV_BLOCK)
+    ]
+
+
+def _triangular(data, n):
+    """The rows of an upper triangle: the block at row r and column c is rows[r][c - r]."""
+    blocks = _blocks(data)
+    rows = []
+    pos = 0
+    for r in range(n):
+        rows.append(blocks[pos:pos + n - r])
+        pos += n - r
+    return rows
+
+
+def _rectangular(data):
+    """Each row of 64 blocks becomes one integer, with block 0 in the low bits."""
+    size = UOV_BLOCK * UOV_O
+    return [int.from_bytes(data[i:i + size], "little") for i in range(0, len(data), size)]
+
+
+def _row_blocks(row):
+    return _blocks(row.to_bytes(UOV_BLOCK * UOV_O, "little"))
+
+
+def _row_selectors(o):
+    """Block j of selectors[r][b] is bit b of O[r][j].
+
+    Multiplying a block by a selector copies it to every column where that bit is set.
+    This way, one product of integers handles a whole row of O.
+    """
+    columns = [unpack_nibbles(o[48 * j:48 * (j + 1)]) for j in range(UOV_O)]
+    return [
+        [
+            sum((columns[j][r] >> b & 1) << (UOV_BLOCK_BITS * j) for j in range(UOV_O))
+            for b in range(4)
+        ]
+        for r in range(UOV_V)
+    ]
+
+
+def _times_o(terms, selectors):
+    """The sum of block * O[c] for all the (c, block) pairs."""
+    acc = [0, 0, 0, 0]
+    for c, block in terms:
+        for b in range(4):
+            acc[b] ^= block * selectors[c][b]
+    out = 0
+    for part in reversed(acc):
+        out = gf16_double(out, ROW_ONES) ^ part
+    return out
+
+
+def uov_compute_p3(o, p1, p2):
+    """P3 = UT(O^T (P1 O + P2))"""
+    selectors = _row_selectors(o)
+    m_rows = [0] * UOV_O
+    for r in range(UOV_V):
+        t = p2[r] ^ _times_o(((r + k, block) for k, block in enumerate(p1[r])), selectors)
+        for i in range(UOV_O):
+            m_rows[i] ^= gf16_scale(t, o[48 * i + r // 2] >> 4 * (r % 2) & 15, ROW_ONES)
+    m = [_row_blocks(row) for row in m_rows]
+    out = []
+    for r in range(UOV_O):
+        out.append(m[r][r])
+        out.extend(m[r][c] ^ m[c][r] for c in range(r + 1, UOV_O))
+    return b"".join(block.to_bytes(UOV_BLOCK, "little") for block in out)
+
+
+def uov_compute_s(o, p1, p2):
+    """S = (P1 + P1^T) O + P2, where the diagonal of P1 cancels out."""
+    selectors = _row_selectors(o)
+    rows = []
+    for r in range(UOV_V):
+        terms = [(c, p1[c][r - c]) for c in range(r)]
+        terms += [(r + k, block) for k, block in enumerate(p1[r]) if k > 0]
+        rows.append(p2[r] ^ _times_o(terms, selectors))
+    return rows
+
+
+def _combine(blocks, scalars):
+    out = 0
+    for block, scalar in zip(blocks, scalars):
+        out ^= gf16_scale(block, scalar, BLOCK_ONES)
+    return out
+
+
+def _quadratic(triangle, x):
+    """x^T P x, for a triangular P"""
+    out = 0
+    for r, row in enumerate(triangle):
+        out ^= gf16_scale(_combine(row, x[r:]), x[r], BLOCK_ONES)
+    return out
+
+
+def uov_public_map(p1, p2, p3, w):
+    wv, wo = w[:UOV_V], w[UOV_V:]
+    out = _quadratic(p1, wv) ^ _quadratic(p3, wo)
+    for r in range(UOV_V):
+        out ^= gf16_scale(_combine(_row_blocks(p2[r]), wo), wv[r], BLOCK_ONES)
+    return out.to_bytes(UOV_BLOCK, "little")
+
+
+def _solve(columns, rhs):
+    """Solves L x = rhs, where `columns` are the columns of L."""
+    n = UOV_O
+    ones = _nibble_ones((n + 2) // 2)
+    column_elements = [unpack_nibbles(c.to_bytes(UOV_BLOCK, "little")) for c in columns]
+    column_elements.append(unpack_nibbles(rhs.to_bytes(UOV_BLOCK, "little")))
+    rows = [sum(column_elements[j][i] << 4 * j for j in range(n + 1)) for i in range(n)]
+    for j in range(n):
+        pivot = next((i for i in range(j, n) if rows[i] >> 4 * j & 15), None)
+        if pivot is None:
+            return None
+        rows[j], rows[pivot] = rows[pivot], rows[j]
+        diagonal = rows[j] >> 4 * j & 15
+        inverse = next(a for a in range(1, 16) if gf16_scale(diagonal, a, 1) == 1)
+        rows[j] = gf16_scale(rows[j], inverse, ones)
+        for i in range(n):
+            if i != j:
+                rows[i] ^= gf16_scale(rows[j], rows[i] >> 4 * j & 15, ones)
+    return [row >> 4 * n & 15 for row in rows]
+
+
+def uov_solve(o, p1, s, v, y):
+    """Finds w such that P(w) = y with these vinegars, or returns None if they don't work."""
+    row = 0
+    for r in range(UOV_V):
+        row ^= gf16_scale(s[r], v[r], ROW_ONES)
+    rhs = int.from_bytes(y, "little") ^ _quadratic(p1, v)
+    x = _solve(_row_blocks(row), rhs)
+    if x is None:
+        return None
+    ox = 0
+    for j in range(UOV_O):
+        column = int.from_bytes(o[48 * j:48 * (j + 1)], "little")
+        ox ^= gf16_scale(column, x[j], _nibble_ones(48))
+    wv = xor_bytes(ox.to_bytes(48, "little"), pack_nibbles(v))
+    return wv + pack_nibbles(x)
+
+
+SignKeypair = namedtuple("SignKeypair", "pk sk")
+SignPkExpanded = namedtuple("SignPkExpanded", "header pk_digest p123")
+SignSkExpanded = namedtuple("SignSkExpanded", "header sk_seed pk_digest o_p1_s")
+
+
+def uov_expand_sk_seed(sk_seed):
+    """Returns pk_seed and O."""
+    out = flightdeck(
+        sk_seed, bytes([SUITE_ID]) + b"uov_skex", TRAILER_EMPTY, 32 + UOV_O_BYTES
+    )
+    return out[:32], out[32:]
+
+
+@functools.lru_cache(maxsize=4)
+def uov_expand_p12(pk_seed):
+    return flightdeck(
+        pk_seed, bytes([SUITE_ID]) + b"uov_p12_", TRAILER_EMPTY, UOV_P1_BYTES + UOV_P2_BYTES
+    )
+
+
+@functools.lru_cache(maxsize=4)
+def _parsed_p12(p12):
+    return _triangular(p12[:UOV_P1_BYTES], UOV_V), _rectangular(p12[UOV_P1_BYTES:])
+
+
+def uov_pk_digest(pk):
+    """Without the key_id, so that the secret key is still valid after a change of key_id."""
+    deck = FlightDeck()
+    deck.duplex(b"uov_pkd_", TRAILER_EMPTY)
+    return deck.duplex(pk[:1] + pk[5:], TRAILER_EMPTY, 32)
+
+
+@functools.lru_cache(maxsize=4)
+def _uov_public_key(sk_seed):
+    pk_seed, o = uov_expand_sk_seed(sk_seed)
+    p1, p2 = _parsed_p12(uov_expand_p12(pk_seed))
+    return pk_seed + uov_compute_p3(o, p1, p2)
+
+
+def hydro_sign_keygen_deterministic(seed):
+    sk = _expand_seed(seed, b"sig_kgen", b"sig_kid_", 32)
+    pk = sk[:5] + _uov_public_key(sk[5:])
+    return SignKeypair(pk, sk + uov_pk_digest(pk))
+
+
+def hydro_sign_set_key_id(kp, key_id):
+    return SignKeypair(header(key_id) + kp.pk[5:], header(key_id) + kp.sk[5:])
+
+
+def hydro_sign_expand_pk(pk):
+    check_suite(pk)
+    return SignPkExpanded(pk[:5], uov_pk_digest(pk), uov_expand_p12(pk[5:37]) + pk[37:])
+
+
+@functools.lru_cache(maxsize=4)
+def hydro_sign_expand_sk(sk):
+    check_suite(sk)
+    pk = sk[:5] + _uov_public_key(sk[5:37])
+    require(uov_pk_digest(pk) == sk[37:69], "pk_digest mismatch")
+    pk_seed, o = uov_expand_sk_seed(sk[5:37])
+    p12 = uov_expand_p12(pk_seed)
+    s = uov_compute_s(o, *_parsed_p12(p12))
+    s_bytes = b"".join(row.to_bytes(UOV_BLOCK * UOV_O, "little") for row in s)
+    return SignSkExpanded(sk[:5], sk[5:37], sk[37:69], o + p12[:UOV_P1_BYTES] + s_bytes)
+
+
+def uov_target(hdr, pk_digest, msg_digest, salt):
+    data = hdr + b"uov_y___" + pk_digest + msg_digest + salt
+    return flightdeck(b"", data, TRAILER_EMPTY, 32)
+
+
+def hydro_sign_create(rng, m, ctx, sk):
+    """Also returns the counter of the vinegars that worked."""
+    hdr, sk_seed, pk_digest, o_p1_s = hydro_sign_expand_sk(sk)
+    o = o_p1_s[:UOV_O_BYTES]
+    p1 = _triangular(o_p1_s[UOV_O_BYTES:UOV_O_BYTES + UOV_P1_BYTES], UOV_V)
+    s = _rectangular(o_p1_s[UOV_O_BYTES + UOV_P1_BYTES:])
+    msg_digest = hydro_hash_hash(m, ctx, None, 64)
+    rnd = rng.buf(16)
+    salt = flightdeck(
+        sk_seed, hdr + b"uov_salt" + rnd + pk_digest + msg_digest, TRAILER_EMPTY, 16
+    )
+    y = uov_target(hdr, pk_digest, msg_digest, salt)
+    for ctr_byte in range(256):
+        data = hdr + b"uov_vin_" + pk_digest + msg_digest + salt + bytes([ctr_byte])
+        v = unpack_nibbles(flightdeck(sk_seed, data, TRAILER_EMPTY, 48))
+        w = uov_solve(o, p1, s, v, y)
+        if w is not None:
+            return hdr + w + salt, ctr_byte
+    raise HydroError("no invertible system in 256 attempts")
+
+
+def hydro_sign_verify(csig, m, ctx, pk):
+    require(len(csig) == 101, "signature length")
+    exp_pk = hydro_sign_expand_pk(pk)
+    require(csig[:5] == exp_pk.header, "key header mismatch")
+    p12_bytes = UOV_P1_BYTES + UOV_P2_BYTES
+    p1, p2 = _parsed_p12(exp_pk.p123[:p12_bytes])
+    p3 = _triangular(exp_pk.p123[p12_bytes:], UOV_O)
+    msg_digest = hydro_hash_hash(m, ctx, None, 64)
+    y = uov_target(csig[:5], exp_pk.pk_digest, msg_digest, csig[85:])
+    require(uov_public_map(p1, p2, p3, unpack_nibbles(csig[5:85])) == y, "bad signature")
 
 
 PWHASH_CTX = b"hydro_pw"
