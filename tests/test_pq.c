@@ -1742,6 +1742,55 @@ test_sign_misuse(void)
     unwatch();
 }
 
+/*
+ * A wrong bit in y or in v always gives a signature that must not be used.
+ *
+ * In O and in L, the wrong bit is in the column that is multiplied by the first oil variable.
+ * If that variable is zero, for about one signature in 16, the signature is the one that should have been made.
+ */
+static void
+test_sign_faults(void)
+{
+    static const int faults[] = { HYDRO_INTERNAL_UOV_FAULT_O, HYDRO_INTERNAL_UOV_FAULT_Y,
+                                  HYDRO_INTERNAL_UOV_FAULT_V, HYDRO_INTERNAL_UOV_FAULT_L };
+    uint8_t          csig[HYDRO_SIGN_BYTES];
+    const uint8_t   *oil = &csig[HYDRO_INTERNAL_UOV_SIG_W + HYDRO_INTERNAL_UOV_VBYTES];
+    sign_form        how;
+    size_t           mlen, i;
+
+    CHECK_WORKS(hydro_sign_expand_sk(&exp_sk, &signer.sk));
+    for (how = SIGN; how < SIGN_FORMS; how++) {
+        for (i = 0; i < COUNT(faults); i++) {
+            const bool is_o            = faults[i] == HYDRO_INTERNAL_UOV_FAULT_O;
+            const bool can_be_harmless = is_o || faults[i] == HYDRO_INTERNAL_UOV_FAULT_L;
+            int        detected        = 0;
+            int        harmless        = 0;
+
+            hydro_internal_test_uov_fault = faults[i];
+            /* An expanded key already has O, so that's where the bit has to be. */
+            exp_sk.o_p1_s[0] ^= is_o;
+            for (mlen = 0; mlen < 1000; mlen++) {
+                at = (long) (10000 * how + 1000 * i + mlen);
+                memset(csig, FILLER, sizeof csig);
+                if (sign_as(how, csig, message, mlen) == 0) {
+                    harmless++;
+                    CHECK_AT(can_be_harmless && (oil[0] & 0x0f) == 0, at);
+                    CHECK_WORKS(verify_as(VERIFY, csig, message, mlen, sign_ctx, signer.pk));
+                } else {
+                    detected++;
+                    CHECK_AT(is_filled(csig, 0, sizeof csig), at);
+                }
+                if (detected >= 16 && (harmless > 0 || !can_be_harmless)) {
+                    break;
+                }
+            }
+            CHECK_AT(mlen < 1000, at);
+            exp_sk.o_p1_s[0] ^= is_o;
+            hydro_internal_test_uov_fault = 0;
+        }
+    }
+}
+
 /* An expanded key that changed in memory gives a right signature, or nothing. */
 static void
 test_sign_corrupted_expanded_key(void)
@@ -1827,6 +1876,7 @@ static const test_case tests[] = {
     { "sign_almost_valid", .run = test_sign_almost_valid },
     { "sign_keyring", .run = test_sign_keyring },
     { "sign_misuse", .run = test_sign_misuse },
+    { "sign_faults", .run = test_sign_faults },
     { "sign_corrupted_expanded_key", .run = test_sign_corrupted_expanded_key },
     { "aborts", .run = test_aborts },
 };
