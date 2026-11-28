@@ -1405,6 +1405,55 @@ test_sign_forms(void)
 }
 
 static void
+test_sign_forgeries(void)
+{
+    static uint8_t m[8200];
+    static uint8_t pk[UOVBYTES];
+    static char    other_ctx[HYDRO_CONTEXTBYTES];
+    static uint8_t csig[HYDRO_SIGN_BYTES];
+    /* Not every bit of the message and of P3 is tried, that would take too long. */
+    static const struct {
+        void  *mem;
+        size_t len;
+        size_t step;
+    } inputs[] = {
+        { csig, sizeof csig, 1 },
+        { m, sizeof m, 777 },
+        { other_ctx, sizeof other_ctx, 1 },
+        { pk, HYDRO_INTERNAL_UOV_PK_P3, 1 },
+        { &pk[HYDRO_INTERNAL_UOV_PK_P3], sizeof pk - HYDRO_INTERNAL_UOV_PK_P3, 7977 },
+    };
+    size_t input, bit;
+    int    n = 0;
+
+    memcpy(m, message, sizeof m);
+    memcpy(pk, signer.pk, sizeof pk);
+    memcpy(other_ctx, sign_ctx, sizeof other_ctx);
+    CHECK_WORKS(hydro_sign_create(csig, m, sizeof m, sign_ctx, &signer.sk));
+    for (input = 0; input < COUNT(inputs); input++) {
+        uint8_t *const mem  = inputs[input].mem;
+        const size_t   bits = 8 * inputs[input].len;
+
+        for (bit = 0; bit < bits; bit = next_position(bit, bits, inputs[input].step)) {
+            at = (long) (1000000 * input + bit);
+            mem[bit / 8] ^= (uint8_t) (1 << (bit % 8));
+            CHECK_REJECTED(verify_as((verify_form) (n++ % VERIFY_FORMS), csig, m, sizeof m,
+                                     other_ctx, pk));
+            mem[bit / 8] ^= (uint8_t) (1 << (bit % 8));
+        }
+    }
+    check_no_signature(csig, m, sizeof m - 1, pk);
+    check_no_signature(csig, message, sizeof m + 1, pk);
+    check_no_signature(csig, m, sizeof m, other_signer.pk);
+    check_signature(csig, m, sizeof m, pk);
+
+    /* The key ID is a part of what is signed. */
+    flip(csig, 1);
+    flip(pk, 1);
+    check_no_signature(csig, m, sizeof m, pk);
+}
+
+static void
 test_sign_keys(void)
 {
     static const size_t       corrupted[] = { 0, 5, 36, 37, 68 };
@@ -1492,6 +1541,53 @@ test_sign_other_suites(void)
         expect_zeros(&exp_pk, sizeof exp_pk);
         CHECK_REJECTED(hydro_sign_expand_pk(&exp_pk, sign_kp.pk));
         unwatch();
+    }
+}
+
+/*
+ * A bit flipped in a signature changes all the equations.
+ * Here, all of them are right but one.
+ *
+ * Signatures made with a wrong vinegar variable are valid, but they must not be released.
+ */
+static void
+test_sign_almost_valid(void)
+{
+    const uint8_t *const sk = signer.sk.bytes;
+    uint8_t              msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];
+    uint8_t              csig[HYDRO_SIGN_BYTES];
+    uint8_t *const       salt = &csig[HYDRO_INTERNAL_UOV_SIG_SALT];
+    uint8_t              y[HYDRO_INTERNAL_GFVEC_BYTES];
+    uint8_t              v[HYDRO_INTERNAL_UOV_VBYTES];
+    const size_t         none = sizeof y + sizeof v;
+    uint8_t              counter;
+    size_t               wrong;
+
+    hydro_internal_sign_hash(msg_digest, message, 100, sign_ctx);
+    memcpy(csig, signer.pk, HYDRO_HEADERBYTES);
+    for (wrong = 0; wrong <= none; wrong++) {
+        at = (long) wrong;
+        hydro_random_buf(salt, HYDRO_INTERNAL_UOV_SALTBYTES);
+        hydro_internal_uov_target(y, sk, &sk[HYDRO_INTERNAL_UOV_SK_DIGEST], msg_digest, salt);
+        if (wrong < sizeof y) {
+            flip(y, wrong);
+        }
+        counter = 0xff;
+        do {
+            counter++;
+            hydro_internal_uov_vinegar(v, sk, msg_digest, salt, counter);
+            if (wrong >= sizeof y && wrong < none) {
+                flip(v, wrong - sizeof y);
+            }
+        } while (hydro_internal_uov_attempt(&csig[HYDRO_INTERNAL_UOV_SIG_W], y, v,
+                                            &sk[HYDRO_INTERNAL_UOV_SK_SEED]) != 1U);
+        CHECK_AT(hydro_internal_uov_check(csig, sk, msg_digest, counter) ==
+                     (wrong == none ? 1U : 0U), at);
+        if (wrong < sizeof y) {
+            check_no_signature(csig, message, 100, signer.pk);
+        } else {
+            CHECK_WORKS(verify_as(VERIFY, csig, message, 100, sign_ctx, signer.pk));
+        }
     }
 }
 
@@ -1647,8 +1743,10 @@ static const test_case tests[] = {
     { "kx_client_keyring", .run = test_kx_client_keyring },
     { "kx_anonymous_client", .run = test_kx_anonymous_client },
     { "sign_forms", .run = test_sign_forms },
+    { "sign_forgeries", .run = test_sign_forgeries },
     { "sign_keys", .run = test_sign_keys },
     { "sign_other_suites", .run = test_sign_other_suites },
+    { "sign_almost_valid", .run = test_sign_almost_valid },
     { "sign_keyring", .run = test_sign_keyring },
     { "sign_misuse", .run = test_sign_misuse },
 };
