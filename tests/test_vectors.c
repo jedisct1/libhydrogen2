@@ -28,6 +28,7 @@ enum { DISJOINT, IN_PLACE, DETACHED };
 enum { ORDERED, INDEXED, FINAL };
 enum { WITHOUT_KEY, WITH_KEY };
 enum { ONE_PEER, KEYRING_MATCH, KEYRING_MISS };
+enum { ONE_SHOT, EXPANDED, STREAMING };
 
 typedef struct scenario {
     const char *name;
@@ -1028,6 +1029,127 @@ replay_kx_xx(void)
     check_kx_traffic(v, &ini, &res, &pending, SIZE_MAX);
 }
 
+static void
+replay_sign_keygen(void)
+{
+    static hydro_sign_keypair kp;
+    static hydro_sign_keypair kp2;
+
+    hydro_sign_keygen_deterministic(&kp, vec_sign_keygen_seed);
+    CHECK(memcmp(kp.sk.bytes, VECTOR(sign_keygen, sk)) == 0);
+    CHECK(memcmp(kp.pk, VECTOR(sign_keygen, pk_start)) == 0);
+    CHECK(has_digest(kp.pk, sizeof kp.pk, vec_sign_keygen_pk_digest));
+    CHECK(hydro_sign_sk_to_keypair(&kp2, &kp.sk) == 0);
+    CHECK(memcmp(&kp2, &kp, sizeof kp2) == 0);
+}
+
+static int
+sign(uint8_t csig[HYDRO_SIGN_BYTES], size_t len, const hydro_sign_keypair *kp)
+{
+    static hydro_sign_sk_expanded exp_sk;
+    hydro_sign_state              state;
+
+    if (current->variant == EXPANDED) {
+        CHECK(hydro_sign_expand_sk(&exp_sk, &kp->sk) == 0);
+        return hydro_sign_create_expanded(csig, pattern(len), len, "signtest", &exp_sk);
+    }
+    if (current->variant == STREAMING) {
+        CHECK(hydro_sign_init(&state, "signtest") == 0);
+        CHECK(hydro_sign_update(&state, pattern(len), len) == 0);
+        return hydro_sign_final_create(&state, csig, &kp->sk);
+    }
+    return hydro_sign_create(csig, pattern(len), len, "signtest", &kp->sk);
+}
+
+static int
+verify(const uint8_t csig[HYDRO_SIGN_BYTES], size_t len, const hydro_sign_keypair *kp)
+{
+    static hydro_sign_pk_expanded exp_pk;
+    hydro_sign_state              state;
+
+    if (current->variant == EXPANDED) {
+        CHECK(hydro_sign_expand_pk(&exp_pk, kp->pk) == 0);
+        return hydro_sign_verify_expanded(csig, HYDRO_SIGN_BYTES, pattern(len), len, "signtest",
+                                          &exp_pk);
+    }
+    if (current->variant == STREAMING) {
+        CHECK(hydro_sign_init(&state, "signtest") == 0);
+        CHECK(hydro_sign_update(&state, pattern(len), len) == 0);
+        return hydro_sign_final_verify(&state, csig, HYDRO_SIGN_BYTES, kp->pk);
+    }
+    return hydro_sign_verify(csig, HYDRO_SIGN_BYTES, pattern(len), len, "signtest", kp->pk);
+}
+
+static void
+replay_sign_create(void)
+{
+    static const struct {
+        size_t         len;
+        const uint8_t *csig;
+    } vectors[] = {
+        { 0, vec_sign_create_sig_0 },
+        { 100, vec_sign_create_sig_100 },
+        { 8193, vec_sign_create_sig_8193 },
+        { 100, vec_sign_create_sig_key_7 },
+    };
+    static hydro_sign_keypair kp;
+    uint8_t                   csig[HYDRO_SIGN_BYTES];
+    size_t                    i;
+
+    seed_drbg(vec_sign_create_drbg_seed);
+    hydro_sign_keygen_deterministic(&kp, vec_sign_create_seed);
+    for (i = 0; i < COUNT(vectors); i++) {
+        if (vectors[i].csig == vec_sign_create_sig_key_7) {
+            hydro_sign_set_key_id(&kp, 7);
+        }
+        CHECK_AT(sign(csig, vectors[i].len, &kp) == 0, i);
+        CHECK_AT(memcmp(csig, vectors[i].csig, sizeof csig) == 0, i);
+        CHECK_AT(verify(csig, vectors[i].len, &kp) == 0, i);
+        CHECK_AT(verify(csig, vectors[i].len + 1, &kp) == -1, i);
+    }
+}
+
+static void
+replay_sign_retry(void)
+{
+    static hydro_sign_keypair kp;
+    uint8_t                   csig[HYDRO_SIGN_BYTES];
+
+    seed_drbg(vec_sign_retry_drbg_seed);
+    hydro_sign_keygen_deterministic(&kp, vec_sign_retry_seed);
+    CHECK(sign(csig, VEC_SIGN_RETRY_MSG_LEN, &kp) == 0);
+    CHECK(memcmp(csig, VECTOR(sign_retry, sig)) == 0);
+}
+
+static void
+replay_sign_expanded(void)
+{
+    static hydro_sign_keypair     kp;
+    static hydro_sign_pk_expanded exp_pk;
+    static hydro_sign_sk_expanded exp_sk;
+    const uint8_t                *p1 = exp_pk.p123;
+    const uint8_t                *p2 = &p1[148992];
+    const uint8_t                *p3 = &p2[196608];
+    const uint8_t                *s  = &exp_sk.o_p1_s[3072 + 148992];
+
+    hydro_sign_keygen_deterministic(&kp, vec_sign_expanded_seed);
+    CHECK(hydro_sign_expand_pk(&exp_pk, kp.pk) == 0);
+    CHECK(memcmp(exp_pk.header, VECTOR(sign_expanded, header)) == 0);
+    CHECK(memcmp(exp_pk.pk_digest, VECTOR(sign_expanded, uov_digest)) == 0);
+    CHECK(has_digest(exp_pk.p123, sizeof exp_pk.p123, vec_sign_expanded_p123_digest));
+    CHECK(has_digest(p1, 148992, vec_sign_expanded_p1_digest));
+    CHECK(has_digest(p2, 196608, vec_sign_expanded_p2_digest));
+    CHECK(has_digest(p3, 66560, vec_sign_expanded_p3_digest));
+
+    CHECK(hydro_sign_expand_sk(&exp_sk, &kp.sk) == 0);
+    CHECK(memcmp(exp_sk.header, VECTOR(sign_expanded, header)) == 0);
+    CHECK(memcmp(exp_sk.pk_digest, VECTOR(sign_expanded, uov_digest)) == 0);
+    CHECK(memcmp(exp_sk.sk_seed, VECTOR(sign_expanded, sk_seed)) == 0);
+    CHECK(has_digest(exp_sk.o_p1_s, sizeof exp_sk.o_p1_s, vec_sign_expanded_o_p1_s_digest));
+    CHECK(memcmp(exp_sk.o_p1_s, VECTOR(sign_expanded, o)) == 0);
+    CHECK(has_digest(s, 196608, vec_sign_expanded_s_digest));
+}
+
 static const scenario scenarios[] = {
     { "keygen_deterministic", replay_keygen_deterministic, 0 },
     { "keygen_random", replay_keygen_random, 0 },
@@ -1071,6 +1193,12 @@ static const scenario scenarios[] = {
     { "kx_xx", replay_kx_xx, WITHOUT_KEY },
     { "kx_xx_psk", replay_kx_xx, WITH_KEY },
     { "kx_nn", replay_kx_nn, 0 },
+    { "sign_keygen", replay_sign_keygen, 0 },
+    { "sign_create", replay_sign_create, ONE_SHOT },
+    { "sign_create, expanded keys", replay_sign_create, EXPANDED },
+    { "sign_create, streaming", replay_sign_create, STREAMING },
+    { "sign_retry", replay_sign_retry, ONE_SHOT },
+    { "sign_expanded", replay_sign_expanded, 0 },
 };
 
 static void

@@ -878,6 +878,105 @@ def kx_nn(s):
     _finish(s, h.hydro_kx_nn_3(st, packet2), pending)
 
 
+SIGN_SEED = seed32(0x21)
+
+
+@scenario
+def sign_keygen(s):
+    s.say("""
+        hydro_sign_keygen_deterministic(&kp, seed) gives sk and the 66,597-byte pk.
+        pk_start is pk[0..69): the header, pk_seed, and the first block of P_3.
+        sk[37..69) is a digest of pk that the library uses internally, not the pk_digest listed here.
+        hydro_sign_sk_to_keypair(&kp2, &kp.sk) gives the same pair.
+    """)
+    kp = h.hydro_sign_keygen_deterministic(s.hex("seed", SIGN_SEED))
+    s.hex("sk", kp.sk)
+    s.hex("pk_start", kp.pk[:69])
+    s.out("pk", kp.pk)
+
+
+def _check_signature(csig, m, ctx, pk):
+    h.hydro_sign_verify(csig, m, ctx, pk)
+    for index in (5, 84, 100):
+        assert rejected(h.hydro_sign_verify, flip(csig, index), m, ctx, pk)
+    assert rejected(h.hydro_sign_verify, csig, m + b"\x00", ctx, pk)
+
+
+@scenario
+def sign_create(s):
+    rng = s.drbg(0x22)
+    s.say("""
+        hydro_sign_keygen_deterministic(&kp, seed), with the seed of sign_keygen
+        For each n in 0, 100, 8193, in order:
+          hydro_sign_create(sig_<n>, pattern(n), n, "signtest", &kp.sk)
+        hydro_sign_set_key_id(&kp, 7)
+        hydro_sign_create(sig_key_7, pattern(100), 100, "signtest", &kp.sk)
+        Each signature verifies under kp.pk as it was at that point.
+        The streaming calls and hydro_sign_create_expanded give the same signatures from the same
+        DRBG state.
+    """)
+    kp = h.hydro_sign_keygen_deterministic(s.hex("seed", SIGN_SEED))
+    for n in (0, 100, 8193):
+        csig, _ = h.hydro_sign_create(rng, pattern(n), b"signtest", kp.sk)
+        s.hex("sig_%d" % n, csig)
+        _check_signature(csig, pattern(n), b"signtest", kp.pk)
+    kp = h.hydro_sign_set_key_id(kp, 7)
+    csig, _ = h.hydro_sign_create(rng, pattern(100), b"signtest", kp.sk)
+    s.hex("sig_key_7", csig)
+    _check_signature(csig, pattern(100), b"signtest", kp.pk)
+
+
+@scenario
+def sign_retry(s):
+    rng = s.drbg(0x23)
+    s.say("""
+        hydro_sign_keygen_deterministic(&kp, seed), with the seed of sign_keygen
+        hydro_sign_create(sig, pattern(msg_len), msg_len, "signtest", &kp.sk)
+        msg_len was chosen so that the system is singular for the first ctr_byte values, and
+        tries_count is the number of attempts, the successful one included.
+    """)
+    kp = h.hydro_sign_keygen_deterministic(s.hex("seed", SIGN_SEED))
+    for msg_len in range(1, 4096):
+        csig, ctr_byte = h.hydro_sign_create(copy.deepcopy(rng), pattern(msg_len), b"signtest", kp.sk)
+        if ctr_byte > 0:
+            break
+    else:
+        raise RuntimeError("no message length needs a second try")
+    s.num("msg_len", msg_len)
+    s.num("tries_count", ctr_byte + 1)
+    s.hex("sig", csig)
+    _check_signature(csig, pattern(msg_len), b"signtest", kp.pk)
+
+
+@scenario
+def sign_expanded(s):
+    s.say("""
+        hydro_sign_keygen_deterministic(&kp, seed), with the seed of sign_keygen
+        hydro_sign_expand_pk(&exp_pk, kp.pk)
+        hydro_sign_expand_sk(&exp_sk, &kp.sk)
+        header and uov_digest are the header and pk_digest members of both structures, and sk_seed
+        is the one of exp_sk.
+        p123 is exp_pk.p123, and o_p1_s is exp_sk.o_p1_s.
+        Their parts are also listed, to locate a mismatch:
+          p123 = p1 (148,992 bytes) || p2 (196,608) || p3 (66,560)
+          o_p1_s = o (3,072) || p1 (148,992) || s (196,608)
+    """)
+    kp = h.hydro_sign_keygen_deterministic(s.hex("seed", SIGN_SEED))
+    exp_pk = h.hydro_sign_expand_pk(kp.pk)
+    exp_sk = h.hydro_sign_expand_sk(kp.sk)
+    assert len(exp_pk.p123) == 412160 and len(exp_sk.o_p1_s) == 348672
+    s.hex("header", exp_pk.header)
+    s.hex("uov_digest", exp_pk.pk_digest)
+    s.hex("sk_seed", exp_sk.sk_seed)
+    s.out("p123", exp_pk.p123)
+    s.out("o_p1_s", exp_sk.o_p1_s)
+    s.out("p1", exp_pk.p123[:148992])
+    s.out("p2", exp_pk.p123[148992:345600])
+    s.out("p3", exp_pk.p123[345600:])
+    s.out("o", exp_sk.o_p1_s[:3072])
+    s.out("s", exp_sk.o_p1_s[152064:])
+
+
 def check_permutation():
     """With 24 rounds, the permutation is the one of SHA3-256."""
     for n in (0, 135, 136, 300):
