@@ -2,6 +2,7 @@
 #
 #   make            static library
 #   make check      tests that run on this computer
+#   make profiles   compiles the library with different options
 #
 # TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
 
@@ -30,9 +31,19 @@ TESTHDR  = $(wildcard tests/*.h tests/vectors/*.h)
 # The tests seed the DRBG themselves, to get reproducible outputs.
 TESTDEFS = -DHYDRO_TEST_HOOKS -DHYDRO_NO_PLATFORM_TRNG
 
+BAREDEFS     = -DHYDRO_STRICT_C99 -DHYDRO_CUSTOM_ABORT -DHYDRO_CUSTOM_RANDOM
+HOOKDEFS     = -DHYDRO_CUSTOM_ABORT -DHYDRO_CUSTOM_RANDOM -DHYDRO_CUSTOM_RANDOM_LOCK \
+               -DHYDRO_CUSTOM_MEMORY
+PROFILES     = default nopq noexp notrng hooks strict
+DEFS_nopq    = -DHYDRO_NO_PQ
+DEFS_noexp   = -DHYDRO_NO_UOV_EXPANDED
+DEFS_notrng  = -DHYDRO_NO_PLATFORM_TRNG -DHYDRO_DEBUG_MISUSE
+DEFS_hooks   = $(HOOKDEFS) -DHYDRO_DEBUG_MISUSE
+DEFS_strict  = -DHYDRO_STRICT_C99 $(HOOKDEFS)
+
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check clean FORCE
+.PHONY: all lib check profiles clean FORCE
 all: lib
 lib: $(BUILD)/libhydrogen.a
 
@@ -73,6 +84,10 @@ $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(B
 	@touch $@
 
 check: $(TESTS:%=%.ok)
+
+profiles: $(PROFILES:%=$(BUILD)/profile-%.o)
+$(BUILD)/profile-%.o: $(LIBSRC) | $(BUILD)
+	$(CC) $(ALL) $(DEFS_$*) -c hydrogen.c -o $@
 
 clean:
 	rm -rf $(BUILD)
