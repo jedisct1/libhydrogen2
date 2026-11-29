@@ -3,6 +3,7 @@
 #   make            static library
 #   make check      tests that run on this computer
 #   make profiles   compiles the library with different options
+#   make sanitize   make check, with ASan and UBSan
 #
 # TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
 
@@ -43,7 +44,7 @@ DEFS_strict  = -DHYDRO_STRICT_C99 $(HOOKDEFS)
 
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check profiles clean FORCE
+.PHONY: all lib check profiles sanitize clean FORCE
 all: lib
 lib: $(BUILD)/libhydrogen.a
 
@@ -84,6 +85,10 @@ $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(B
 	@touch $@
 
 check: $(TESTS:%=%.ok)
+
+sanitize:
+	$(MAKE) check BUILD=$(BUILD)/san \
+	    CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
 
 profiles: $(PROFILES:%=$(BUILD)/profile-%.o)
 $(BUILD)/profile-%.o: $(LIBSRC) | $(BUILD)
