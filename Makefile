@@ -4,6 +4,7 @@
 #   make check      tests that run on this computer
 #   make profiles   compiles the library with different options
 #   make sanitize   make check, with ASan and UBSan
+#   make cross      microcontrollers, without a C library (needs clang)
 #
 # TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
 
@@ -11,6 +12,7 @@
 ifeq ($(origin CC),default)
 CC = clang
 endif
+CLANG   ?= clang
 OPT     ?= -O2
 BUILD   ?= build
 TAGBYTES ?= 32
@@ -42,9 +44,12 @@ DEFS_notrng  = -DHYDRO_NO_PLATFORM_TRNG -DHYDRO_DEBUG_MISUSE
 DEFS_hooks   = $(HOOKDEFS) -DHYDRO_DEBUG_MISUSE
 DEFS_strict  = -DHYDRO_STRICT_C99 $(HOOKDEFS)
 
+BAREMETAL   = $(CLANG) $(WARN) -ffreestanding -Os $(BAREDEFS) $(PPFLAGS)
+TARGET_m4   = --target=thumbv7em-none-eabi -mcpu=cortex-m4
+
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check profiles sanitize clean FORCE
+.PHONY: all lib check profiles sanitize cross clean FORCE
 all: lib
 lib: $(BUILD)/libhydrogen.a
 
@@ -93,6 +98,10 @@ sanitize:
 profiles: $(PROFILES:%=$(BUILD)/profile-%.o)
 $(BUILD)/profile-%.o: $(LIBSRC) | $(BUILD)
 	$(CC) $(ALL) $(DEFS_$*) -c hydrogen.c -o $@
+
+cross: $(BUILD)/hydrogen.m4.o
+$(BUILD)/hydrogen.%.o: $(LIBSRC) | $(BUILD)
+	$(BAREMETAL) $(TARGET_$*) -c hydrogen.c -o $@
 
 clean:
 	rm -rf $(BUILD)
