@@ -46,6 +46,8 @@ DEFS_strict  = -DHYDRO_STRICT_C99 $(HOOKDEFS)
 
 BAREMETAL   = $(CLANG) $(WARN) -ffreestanding -Os $(BAREDEFS) $(PPFLAGS)
 TARGET_m4   = --target=thumbv7em-none-eabi -mcpu=cortex-m4
+TARGET_m0   = --target=thumbv6m-none-eabi -mcpu=cortex-m0plus
+TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
@@ -99,7 +101,7 @@ profiles: $(PROFILES:%=$(BUILD)/profile-%.o)
 $(BUILD)/profile-%.o: $(LIBSRC) | $(BUILD)
 	$(CC) $(ALL) $(DEFS_$*) -c hydrogen.c -o $@
 
-cross: $(BUILD)/hydrogen.m4.o
+cross: $(BUILD)/hydrogen.m4.o $(BUILD)/hydrogen.m0.o $(BUILD)/hydrogen.rv32.o
 $(BUILD)/hydrogen.%.o: $(LIBSRC) | $(BUILD)
 	$(BAREMETAL) $(TARGET_$*) -c hydrogen.c -o $@
 
