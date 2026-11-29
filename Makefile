@@ -13,7 +13,7 @@ OPT     ?= -O2
 BUILD   ?= build
 TAGBYTES ?= 32
 
-WARN     = -std=c99 -Wall -Wextra -pedantic -Werror
+WARN     = -std=c99 -Wall -Wextra -pedantic -Werror -Werror=incompatible-pointer-types
 CFLAGS  ?= $(OPT)
 PPFLAGS  = -I. -DHYDRO_TAGBYTES=$(TAGBYTES)
 # One word, and one of these values.
