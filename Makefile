@@ -13,7 +13,7 @@ OPT     ?= -O2
 BUILD   ?= build
 TAGBYTES ?= 32
 
-WARN     = -std=c99 -Wall -Wextra -pedantic -Werror -Wno-unused-function
+WARN     = -std=c99 -Wall -Wextra -pedantic -Werror
 CFLAGS  ?= $(OPT)
 PPFLAGS  = -I. -DHYDRO_TAGBYTES=$(TAGBYTES)
 # One word, and one of these values.
