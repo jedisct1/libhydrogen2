@@ -4,6 +4,11 @@
 
 /* ------------------------------------------------------------------------ */
 
+/* The Safe C annotations are in the library, not here: this is plain C for every compiler. */
+#ifdef __SAFE_C__
+#pragma clang safe_c legacy
+#endif
+
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>

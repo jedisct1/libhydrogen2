@@ -1,3 +1,20 @@
+#ifndef __SAFE_C__
+#    undef __counted_by
+#    undef __counted_by_or_null
+#    undef __unsafe
+#    undef __unsafe_forge_bidi_indexable
+#    undef __unsafe_forge_null_terminated
+#    undef _Nullable
+#    undef _Static
+#    define __counted_by(N)
+#    define __counted_by_or_null(N)
+#    define __unsafe
+#    define __unsafe_forge_bidi_indexable(T, P, S) ((T) (P))
+#    define __unsafe_forge_null_terminated(T, P)   ((T) (P))
+#    define _Nullable
+#    define _Static
+#endif
+
 #if !HYDRO_INTERNAL_STRICT_C99 && (defined(__GNUC__) || defined(__clang__))
 #    define HYDRO_INTERNAL_GNUC 1
 #    define HYDRO_INTERNAL_ALWAYS_INLINE static inline __attribute__((always_inline))
