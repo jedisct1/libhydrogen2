@@ -10,7 +10,8 @@
 
 /* Up to 8192 bytes. */
 static void
-hydro_internal_absorb_chunk(uint64_t st[25], const uint8_t *in, size_t len, uint8_t trailer)
+hydro_internal_absorb_chunk(uint64_t st[25], const uint8_t *__counted_by(len) in, size_t len,
+                            uint8_t trailer)
 {
     size_t pos;
 
@@ -22,7 +23,8 @@ hydro_internal_absorb_chunk(uint64_t st[25], const uint8_t *in, size_t len, uint
 }
 
 static void
-hydro_internal_xor_state(uint8_t *buf, size_t len, const uint64_t st[25], size_t skip)
+hydro_internal_xor_state(uint8_t *__counted_by(len) buf, size_t len, const uint64_t st[25],
+                         size_t skip)
 {
     size_t i = 0;
     size_t j;
@@ -43,7 +45,8 @@ hydro_internal_xor_state(uint8_t *buf, size_t len, const uint64_t st[25], size_t
 
 /* Up to 128 bytes. */
 static void
-hydro_internal_extract(uint8_t *out, size_t len, const uint64_t st[25], size_t skip)
+hydro_internal_extract(uint8_t *__counted_by(len) out, size_t len, const uint64_t st[25],
+                       size_t skip)
 {
     hydro_internal_memset(out, 0, len);
     hydro_internal_xor_state(out, len, st, skip);
@@ -55,10 +58,11 @@ hydro_internal_extract(uint8_t *out, size_t len, const uint64_t st[25], size_t s
  * Returns the number of chunks.
  */
 static size_t
-hydro_internal_absorb_some_chunks(uint64_t inner[HYDRO_INTERNAL_INNERLANES],
-                                  uint8_t  cvs[HYDRO_INTERNAL_MAX_WAYS * HYDRO_INTERNAL_CVBYTES],
-                                  const uint64_t start[HYDRO_INTERNAL_INNERLANES],
-                                  const uint8_t *in, size_t len, uint8_t first)
+hydro_internal_absorb_some_chunks(
+    uint64_t       inner[HYDRO_INTERNAL_INNERLANES],
+    uint8_t        cvs[HYDRO_INTERNAL_MAX_WAYS * HYDRO_INTERNAL_CVBYTES],
+    const uint64_t start[HYDRO_INTERNAL_INNERLANES], const uint8_t *__counted_by(len) in,
+    size_t len, uint8_t first)
 {
     uint64_t st[25];
     size_t   count;
@@ -81,7 +85,8 @@ hydro_internal_absorb_some_chunks(uint64_t inner[HYDRO_INTERNAL_INNERLANES],
 }
 
 static HYDRO_INTERNAL_NOINLINE void
-hydro_internal_absorb_tree(uint64_t st[25], const uint8_t *in, size_t len, uint8_t trailer)
+hydro_internal_absorb_tree(uint64_t st[25], const uint8_t *__counted_by(len) in, size_t len,
+                           uint8_t trailer)
 {
     uint64_t start[HYDRO_INTERNAL_INNERLANES];
     uint64_t inner[HYDRO_INTERNAL_INNERLANES];
@@ -122,7 +127,8 @@ hydro_internal_absorb_tree(uint64_t st[25], const uint8_t *in, size_t len, uint8
 }
 
 static void
-hydro_internal_deck_absorb(uint64_t st[25], const uint8_t *in, size_t len, uint8_t trailer)
+hydro_internal_deck_absorb(uint64_t st[25], const uint8_t *__counted_by(len) in, size_t len,
+                           uint8_t trailer)
 {
     if (len > HYDRO_INTERNAL_CHUNKBYTES) {
         hydro_internal_absorb_tree(st, in, len, trailer);
@@ -155,7 +161,7 @@ hydro_internal_counter_block(uint64_t st[25], const uint64_t inner[HYDRO_INTERNA
 
 /* `st` is only scratch space. */
 static void
-hydro_internal_xor_counter_blocks(uint8_t *buf, size_t len, uint64_t st[25],
+hydro_internal_xor_counter_blocks(uint8_t *__counted_by(len) buf, size_t len, uint64_t st[25],
                                   const uint64_t inner[HYDRO_INTERNAL_INNERLANES], uint64_t index)
 {
     size_t pos = 0;
@@ -175,7 +181,7 @@ hydro_internal_xor_counter_blocks(uint8_t *buf, size_t len, uint64_t st[25],
 
 /* Also wipes `st`. */
 static void
-hydro_internal_deck_xor_final(uint64_t st[25], uint8_t *buf, size_t len)
+hydro_internal_deck_xor_final(uint64_t st[25], uint8_t *__counted_by(len) buf, size_t len)
 {
     const size_t n = HYDRO_INTERNAL_MIN(len, HYDRO_INTERNAL_BLOCKBYTES);
     uint64_t     inner[HYDRO_INTERNAL_INNERLANES];
@@ -191,7 +197,7 @@ hydro_internal_deck_xor_final(uint64_t st[25], uint8_t *buf, size_t len)
 
 /* Also wipes `st`. */
 static void
-hydro_internal_deck_squeeze_final(uint64_t st[25], uint8_t *out, size_t len)
+hydro_internal_deck_squeeze_final(uint64_t st[25], uint8_t *__counted_by(len) out, size_t len)
 {
     hydro_internal_memset(out, 0, len);
     hydro_internal_deck_xor_final(st, out, len);
@@ -199,8 +205,9 @@ hydro_internal_deck_squeeze_final(uint64_t st[25], uint8_t *out, size_t len)
 
 /* The key can be empty, and the block can have up to 8192 bytes. */
 static void
-hydro_internal_duplex_setup(uint64_t st[25], const uint8_t *key, size_t key_len,
-                            const uint8_t *block, size_t block_len, uint8_t trailer)
+hydro_internal_duplex_setup(uint64_t st[25], const uint8_t *__counted_by(key_len) key,
+                            size_t key_len, const uint8_t *__counted_by(block_len) block,
+                            size_t block_len, uint8_t trailer)
 {
     hydro_internal_duplex_init(st, key, key_len);
     hydro_internal_absorb_chunk(st, block, block_len, trailer);
@@ -208,8 +215,9 @@ hydro_internal_duplex_setup(uint64_t st[25], const uint8_t *key, size_t key_len,
 
 /* The input can have up to 8192 bytes. */
 static void
-hydro_internal_prf(uint8_t *out, size_t out_len, const uint8_t *key, size_t key_len,
-                   const uint8_t *in, size_t in_len, uint8_t trailer)
+hydro_internal_prf(uint8_t *__counted_by(out_len) out, size_t out_len,
+                   const uint8_t *__counted_by(key_len) key, size_t key_len,
+                   const uint8_t *__counted_by(in_len) in, size_t in_len, uint8_t trailer)
 {
     uint64_t st[25];
 
