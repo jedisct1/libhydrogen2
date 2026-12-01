@@ -13,7 +13,7 @@
 #define HYDRO_INTERNAL_X4_IOTA(A, RC)  HYDRO_INTERNAL_X4_XOR(A, HYDRO_INTERNAL_X4_SET1(RC))
 #define HYDRO_INTERNAL_X4_SET1(A)      _mm256_set1_epi64x((long long) (A))
 
-HYDRO_INTERNAL_AVX2 HYDRO_INTERNAL_ALWAYS_INLINE void
+__unsafe HYDRO_INTERNAL_AVX2 HYDRO_INTERNAL_ALWAYS_INLINE void
 hydro_internal_keccak12_x4(__m256i st[25])
 {
     __m256i tmp[25];
@@ -25,7 +25,7 @@ hydro_internal_keccak12_x4(__m256i st[25])
     }
 }
 
-HYDRO_INTERNAL_AVX2 HYDRO_INTERNAL_ALWAYS_INLINE void
+__unsafe HYDRO_INTERNAL_AVX2 HYDRO_INTERNAL_ALWAYS_INLINE void
 hydro_internal_transpose_x4(__m256i v[4])
 {
     const __m256i t0 = _mm256_unpacklo_epi64(v[0], v[1]);
@@ -39,10 +39,11 @@ hydro_internal_transpose_x4(__m256i v[4])
     v[3] = _mm256_permute2x128_si256(t1, t3, 0x31);
 }
 
-HYDRO_INTERNAL_AVX2 static void
+__unsafe HYDRO_INTERNAL_AVX2 static void
 hydro_internal_absorb_chunks_x4(uint64_t inner[9], uint8_t cvs[4 * HYDRO_INTERNAL_CVBYTES],
-                                const uint64_t start[9], const uint8_t *in, size_t count,
-                                uint64_t first, uint64_t middle, uint64_t last)
+                                const uint64_t start[9],
+                                const uint8_t *__counted_by(count * HYDRO_INTERNAL_CHUNKBYTES) in,
+                                size_t count, uint64_t first, uint64_t middle, uint64_t last)
 {
     __m256i st[25];
     size_t  offset;
@@ -83,7 +84,7 @@ hydro_internal_absorb_chunks_x4(uint64_t inner[9], uint8_t cvs[4 * HYDRO_INTERNA
     HYDRO_INTERNAL_WIPE_OBJECT(&st);
 }
 
-HYDRO_INTERNAL_AVX2 static void
+__unsafe HYDRO_INTERNAL_AVX2 static void
 hydro_internal_xor_blocks_x4(uint8_t buf[4 * HYDRO_INTERNAL_BLOCKBYTES], const uint64_t inner[9],
                              uint64_t index)
 {

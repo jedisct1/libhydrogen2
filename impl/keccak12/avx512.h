@@ -11,7 +11,7 @@
 #define HYDRO_INTERNAL_X8_IOTA(A, RC)  HYDRO_INTERNAL_X8_XOR(A, HYDRO_INTERNAL_X8_SET1(RC))
 #define HYDRO_INTERNAL_X8_SET1(A)      _mm512_set1_epi64((long long) (A))
 
-HYDRO_INTERNAL_AVX512 HYDRO_INTERNAL_ALWAYS_INLINE void
+__unsafe HYDRO_INTERNAL_AVX512 HYDRO_INTERNAL_ALWAYS_INLINE void
 hydro_internal_keccak12_x8(__m512i st[25])
 {
     __m512i tmp[25];
@@ -23,7 +23,7 @@ hydro_internal_keccak12_x8(__m512i st[25])
     }
 }
 
-HYDRO_INTERNAL_AVX512 HYDRO_INTERNAL_ALWAYS_INLINE void
+__unsafe HYDRO_INTERNAL_AVX512 HYDRO_INTERNAL_ALWAYS_INLINE void
 hydro_internal_transpose_x8(__m512i v[8])
 {
     const __m512i t0 = _mm512_unpacklo_epi64(v[0], v[1]);
@@ -53,10 +53,11 @@ hydro_internal_transpose_x8(__m512i v[8])
     v[7] = _mm512_shuffle_i64x2(u3, u7, 0xdd);
 }
 
-HYDRO_INTERNAL_AVX512 static void
+__unsafe HYDRO_INTERNAL_AVX512 static void
 hydro_internal_absorb_chunks_x8(uint64_t inner[9], uint8_t cvs[8 * HYDRO_INTERNAL_CVBYTES],
-                                const uint64_t start[9], const uint8_t *in, size_t count,
-                                uint64_t first, uint64_t middle, uint64_t last)
+                                const uint64_t start[9],
+                                const uint8_t *__counted_by(count * HYDRO_INTERNAL_CHUNKBYTES) in,
+                                size_t count, uint64_t first, uint64_t middle, uint64_t last)
 {
     const long long f = (long long) first;
     const long long l = (long long) last;
@@ -94,7 +95,7 @@ hydro_internal_absorb_chunks_x8(uint64_t inner[9], uint8_t cvs[8 * HYDRO_INTERNA
     HYDRO_INTERNAL_WIPE_OBJECT(&st);
 }
 
-HYDRO_INTERNAL_AVX512 static void
+__unsafe HYDRO_INTERNAL_AVX512 static void
 hydro_internal_xor_blocks_x8(uint8_t buf[8 * HYDRO_INTERNAL_BLOCKBYTES], const uint64_t inner[9],
                              uint64_t index)
 {

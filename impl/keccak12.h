@@ -23,7 +23,7 @@
 #endif
 
 #ifdef HYDRO_TEST_HOOKS
-int hydro_internal_test_max_ways = HYDRO_INTERNAL_MAX_WAYS;
+__unsafe int hydro_internal_test_max_ways = HYDRO_INTERNAL_MAX_WAYS;
 #endif
 
 #if HYDRO_INTERNAL_MAX_WAYS > 1
@@ -33,7 +33,10 @@ hydro_internal_ways(void)
     int ways = HYDRO_INTERNAL_MAX_WAYS;
 
 #    ifdef __x86_64__
-    ways = __builtin_cpu_supports("avx512f") ? 8 : __builtin_cpu_supports("avx2") ? 4 : 2;
+    __unsafe
+    {
+        ways = __builtin_cpu_supports("avx512f") ? 8 : __builtin_cpu_supports("avx2") ? 4 : 2;
+    }
 #    endif
 #    ifdef HYDRO_TEST_HOOKS
     ways = HYDRO_INTERNAL_MIN(ways, hydro_internal_test_max_ways);
@@ -53,7 +56,8 @@ hydro_internal_ways(void)
 static inline size_t
 hydro_internal_absorb_chunks(uint64_t       inner[HYDRO_INTERNAL_INNERLANES],
                              uint8_t        cvs[HYDRO_INTERNAL_MAX_WAYS * HYDRO_INTERNAL_CVBYTES],
-                             const uint64_t start[HYDRO_INTERNAL_INNERLANES], const uint8_t *in,
+                             const uint64_t start[HYDRO_INTERNAL_INNERLANES],
+                             const uint8_t *__counted_by(count * HYDRO_INTERNAL_CHUNKBYTES) in,
                              size_t count, uint64_t first, uint64_t middle, uint64_t last)
 {
 #if HYDRO_INTERNAL_MAX_WAYS > 1
@@ -95,7 +99,7 @@ hydro_internal_absorb_chunks(uint64_t       inner[HYDRO_INTERNAL_INNERLANES],
 #if HYDRO_INTERNAL_MAX_WAYS > 1
 /* `len` has to be 2, 4 or 8 blocks. */
 static inline void
-hydro_internal_xor_whole_blocks(uint8_t *buf, size_t len,
+hydro_internal_xor_whole_blocks(uint8_t *__counted_by(len) buf, size_t len,
                                 const uint64_t inner[HYDRO_INTERNAL_INNERLANES], uint64_t index)
 {
 #    if HYDRO_INTERNAL_MAX_WAYS == 8
@@ -120,8 +124,8 @@ hydro_internal_xor_whole_blocks(uint8_t *buf, size_t len,
  * `inner` must already include the trailer.
  */
 static inline size_t
-hydro_internal_xor_blocks(uint8_t *buf, size_t len, const uint64_t inner[HYDRO_INTERNAL_INNERLANES],
-                          uint64_t index)
+hydro_internal_xor_blocks(uint8_t *__counted_by(len) buf, size_t len,
+                          const uint64_t inner[HYDRO_INTERNAL_INNERLANES], uint64_t index)
 {
 #if HYDRO_INTERNAL_MAX_WAYS > 1
     uint8_t   tmp[HYDRO_INTERNAL_MAX_WAYS * HYDRO_INTERNAL_BLOCKBYTES];

@@ -18,7 +18,7 @@
 #    define HYDRO_INTERNAL_X2_IOTA(A, RC)  HYDRO_INTERNAL_X2_XOR(A, HYDRO_INTERNAL_X2_SET1(RC))
 #endif
 
-HYDRO_INTERNAL_ALWAYS_INLINE void
+HYDRO_INTERNAL_X2_UNSAFE HYDRO_INTERNAL_ALWAYS_INLINE void
 hydro_internal_keccak12_x2(HYDRO_INTERNAL_X2_V st[25])
 {
     HYDRO_INTERNAL_X2_V tmp[25];
@@ -30,10 +30,10 @@ hydro_internal_keccak12_x2(HYDRO_INTERNAL_X2_V st[25])
     }
 }
 
-static void
+HYDRO_INTERNAL_X2_UNSAFE static void
 hydro_internal_absorb_chunks_x2(uint64_t inner[9], uint8_t cvs[2 * HYDRO_INTERNAL_CVBYTES],
                                 const uint64_t start[9],
-                                const uint8_t in[2 * HYDRO_INTERNAL_CHUNKBYTES], uint64_t first,
+                                const uint8_t  in[2 * HYDRO_INTERNAL_CHUNKBYTES], uint64_t first,
                                 uint64_t middle, uint64_t last)
 {
     HYDRO_INTERNAL_X2_V st[25];
@@ -70,7 +70,7 @@ hydro_internal_absorb_chunks_x2(uint64_t inner[9], uint8_t cvs[2 * HYDRO_INTERNA
     HYDRO_INTERNAL_WIPE_OBJECT(&st);
 }
 
-static void
+HYDRO_INTERNAL_X2_UNSAFE static void
 hydro_internal_xor_blocks_x2(uint8_t buf[2 * HYDRO_INTERNAL_BLOCKBYTES], const uint64_t inner[9],
                              uint64_t index)
 {

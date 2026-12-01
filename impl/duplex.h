@@ -34,7 +34,8 @@ hydro_internal_trailer_lane(uint8_t trailer, bool full)
 }
 
 static void
-hydro_internal_duplex_absorb(uint64_t st[25], const uint8_t *in, size_t len, uint8_t trailer)
+hydro_internal_duplex_absorb(uint64_t st[25], const uint8_t *__counted_by(len) in, size_t len,
+                             uint8_t trailer)
 {
     uint64_t lane = 0x01;
     size_t   i;
@@ -57,7 +58,8 @@ hydro_internal_duplex_absorb(uint64_t st[25], const uint8_t *in, size_t len, uin
 
 /* The key can have up to 128 bytes. */
 static void
-hydro_internal_duplex_init(uint64_t st[25], const uint8_t *key, size_t key_len)
+hydro_internal_duplex_init(uint64_t st[25], const uint8_t *__counted_by(key_len) key,
+                           size_t key_len)
 {
     /* Blocks overwrite the rest of the state. */
     static const uint64_t after_empty_key[HYDRO_INTERNAL_INNERLANES] = {

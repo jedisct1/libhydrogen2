@@ -1,3 +1,6 @@
+/* safecc doesn't accept the casts in <arm_neon.h>. */
+#define HYDRO_INTERNAL_X2_UNSAFE __unsafe
+
 #define HYDRO_INTERNAL_X2_V                   uint64x2_t
 #define HYDRO_INTERNAL_X2_XOR(A, B)           veorq_u64(A, B)
 #define HYDRO_INTERNAL_X2_XOR5(A, B, C, D, E) veor3q_u64(veor3q_u64(A, B, C), D, E)
