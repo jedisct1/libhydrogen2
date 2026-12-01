@@ -68,7 +68,7 @@ hydro_internal_hex_value(uint8_t c, uint32_t zero)
 }
 
 static bool
-hydro_internal_is_ignored(const char *ignore, uint8_t c)
+hydro_internal_is_ignored(const char *_Nullable ignore, uint8_t c)
 {
     if (ignore == NULL || c == 0) {
         return false;
@@ -83,8 +83,9 @@ hydro_internal_is_ignored(const char *ignore, uint8_t c)
 
 /* Returns the number of bytes, or -1. `*end` is where it stopped in `hex`. */
 static int
-hydro_internal_hex2bin(uint8_t *bin, size_t bin_maxlen, const uint8_t *hex, size_t hex_len,
-                       const char *ignore, size_t *end)
+hydro_internal_hex2bin(uint8_t *__counted_by(bin_maxlen) bin, size_t bin_maxlen,
+                       const uint8_t *__counted_by(hex_len) hex, size_t hex_len,
+                       const char *_Nullable ignore, size_t *end)
 {
     const uint32_t zero    = hydro_internal_optblocker;
     size_t         bin_pos = 0;
@@ -117,7 +118,8 @@ hydro_internal_hex2bin(uint8_t *bin, size_t bin_maxlen, const uint8_t *hex, size
     return (int) bin_pos;
 }
 
-int
+/* Safe C can't describe `hex_end_p`. */
+__unsafe int
 hydro_hex2bin(uint8_t *bin, size_t bin_maxlen, const char *hex, size_t hex_len, const char *ignore,
               const char **hex_end_p)
 {
@@ -129,7 +131,7 @@ hydro_hex2bin(uint8_t *bin, size_t bin_maxlen, const char *hex, size_t hex_len, 
     if ((bin == NULL && bin_maxlen > 0) || (hex == NULL && hex_len > 0)) {
         return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
     }
-    in      = hydro_internal_in(hex, hex_len);
+    in      = hydro_internal_in_chars(hex, hex_len);
     out     = hydro_internal_out(bin, bin_maxlen);
     bin_len = hydro_internal_hex2bin(out, bin_maxlen, in, hex_len, ignore, &end);
     if (hex_end_p == NULL && bin_len >= 0 && end != hex_len) {
@@ -139,7 +141,7 @@ hydro_hex2bin(uint8_t *bin, size_t bin_maxlen, const char *hex, size_t hex_len, 
     if (hex_end_p != NULL) {
         *hex_end_p = NULL;
         if (bin_len >= 0) {
-            *hex_end_p = end == 0 ? hex : (const char *) (in + end);
+            *hex_end_p = end == 0 ? hex : __unsafe_forge_null_terminated(const char *, in + end);
         }
     }
     return bin_len;

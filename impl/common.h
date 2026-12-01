@@ -59,7 +59,10 @@ static void
 hydro_internal_abort(void)
 {
 #if defined(HYDRO_CUSTOM_ABORT)
-    hydro_custom_abort();
+    __unsafe
+    {
+        hydro_custom_abort();
+    }
 #elif defined(HYDRO_ABORT)
     HYDRO_ABORT();
 #else
@@ -73,7 +76,10 @@ hydro_internal_abort(void)
 static int
 hydro_internal_misuse(hydro_misuse code)
 {
-    hydro_debug_misuse(code);
+    __unsafe
+    {
+        hydro_debug_misuse(code);
+    }
     return -1;
 }
 
@@ -86,36 +92,74 @@ hydro_internal_misuse(hydro_misuse code)
 #endif
 
 /* Applications can use NULL for empty buffers. These never return NULL. */
-static inline const uint8_t *
-hydro_internal_in(const void *p, size_t len)
+static inline const uint8_t *__counted_by(len)
+hydro_internal_in(const void *_Nullable p, size_t len)
 {
     static const uint8_t nothing[1] = { 0 };
 
     if (p == NULL || len == 0) {
         return nothing;
     }
-    return (const uint8_t *) p;
+    __unsafe
+    {
+        return __unsafe_forge_bidi_indexable(const uint8_t *, p, len);
+    }
 }
 
-static inline uint8_t *
-hydro_internal_out(void *p, size_t len)
+static inline uint8_t *__counted_by(len)
+hydro_internal_out(void *_Nullable p, size_t len)
 {
-    static uint8_t nothing[1]; /* Never written to */
+    __unsafe static uint8_t nothing[1]; /* Never written to */
 
     if (p == NULL || len == 0) {
         return nothing;
     }
-    return (uint8_t *) p;
+    __unsafe
+    {
+        return __unsafe_forge_bidi_indexable(uint8_t *, p, len);
+    }
 }
 
+static inline const uint8_t *__counted_by(len)
+hydro_internal_in_chars(const char *_Nullable p, size_t len)
+{
+    __unsafe
+    {
+        return hydro_internal_in(__unsafe_forge_bidi_indexable(const void *, p, len), len);
+    }
+}
+
+#ifdef HYDRO_CUSTOM_MEMORY
+__unsafe static inline void
+hydro_internal_custom_memcpy(uint8_t *__counted_by(len) dst, const uint8_t *__counted_by(len) src,
+                             size_t len)
+{
+    hydro_custom_memcpy(dst, src, len);
+}
+
+__unsafe static inline void
+hydro_internal_custom_memmove(uint8_t *__counted_by(len) dst,
+                              const uint8_t *__counted_by(len) src, size_t len)
+{
+    hydro_custom_memmove(dst, src, len);
+}
+
+__unsafe static inline void
+hydro_internal_custom_memset(uint8_t *__counted_by(len) dst, uint8_t c, size_t len)
+{
+    hydro_custom_memset(dst, c, len);
+}
+#endif
+
 static inline void
-hydro_internal_memcpy(uint8_t *dst, const uint8_t *src, size_t len)
+hydro_internal_memcpy(uint8_t *__counted_by(len) dst, const uint8_t *__counted_by(len) src,
+                      size_t len)
 {
     if (len == 0) {
         return;
     }
 #if defined(HYDRO_CUSTOM_MEMORY)
-    hydro_custom_memcpy(dst, src, len);
+    hydro_internal_custom_memcpy(dst, src, len);
 #elif defined(HYDRO_MEMCPY)
     HYDRO_MEMCPY(dst, src, len);
 #elif HYDRO_INTERNAL_HOSTED
@@ -130,13 +174,13 @@ hydro_internal_memcpy(uint8_t *dst, const uint8_t *src, size_t len)
 }
 
 static inline void
-hydro_internal_memset(uint8_t *dst, uint8_t c, size_t len)
+hydro_internal_memset(uint8_t *__counted_by(len) dst, uint8_t c, size_t len)
 {
     if (len == 0) {
         return;
     }
 #if defined(HYDRO_CUSTOM_MEMORY)
-    hydro_custom_memset(dst, c, len);
+    hydro_internal_custom_memset(dst, c, len);
 #elif defined(HYDRO_MEMSET)
     HYDRO_MEMSET(dst, c, len);
 #elif HYDRO_INTERNAL_HOSTED
@@ -151,7 +195,8 @@ hydro_internal_memset(uint8_t *dst, uint8_t c, size_t len)
 }
 
 static inline void
-hydro_internal_move(uint8_t *buf, size_t size, size_t to, size_t from, size_t len)
+hydro_internal_move(uint8_t *__counted_by(size) buf, size_t size, size_t to, size_t from,
+                    size_t len)
 {
     if (len == 0 || to == from) {
         return;
@@ -160,7 +205,7 @@ hydro_internal_move(uint8_t *buf, size_t size, size_t to, size_t from, size_t le
         hydro_internal_abort();
     }
 #if defined(HYDRO_CUSTOM_MEMORY)
-    hydro_custom_memmove(buf + to, buf + from, len);
+    hydro_internal_custom_memmove(buf + to, buf + from, len);
 #elif defined(HYDRO_MEMMOVE)
     HYDRO_MEMMOVE(buf + to, buf + from, len);
 #elif HYDRO_INTERNAL_HOSTED
@@ -191,7 +236,7 @@ hydro_internal_copy_label(uint8_t dst[8], const char label[8])
 }
 
 static inline void
-hydro_internal_xor(uint8_t *dst, const uint8_t *src, size_t len)
+hydro_internal_xor(uint8_t *__counted_by(len) dst, const uint8_t *__counted_by(len) src, size_t len)
 {
     size_t i;
 
@@ -201,7 +246,8 @@ hydro_internal_xor(uint8_t *dst, const uint8_t *src, size_t len)
 }
 
 static inline void
-hydro_internal_copy_lanes(uint64_t *dst, const uint64_t *src, size_t count)
+hydro_internal_copy_lanes(uint64_t *__counted_by(count) dst,
+                          const uint64_t *__counted_by(count) src, size_t count)
 {
     size_t i;
 
@@ -212,14 +258,17 @@ hydro_internal_copy_lanes(uint64_t *dst, const uint64_t *src, size_t count)
 
 /* Without this, compilers remove writes to memory that is never read again. */
 #if HYDRO_INTERNAL_GNUC
-#    define HYDRO_INTERNAL_KEEP(P)                                     \
-        do {                                                           \
-            __asm__ __volatile__("" : : "r"((size_t) (P)) : "memory"); \
+#    define HYDRO_INTERNAL_KEEP(P)                                         \
+        do {                                                               \
+            __unsafe                                                       \
+            {                                                              \
+                __asm__ __volatile__("" : : "r"((size_t) (P)) : "memory"); \
+            }                                                              \
         } while (0)
 #endif
 
 static HYDRO_INTERNAL_NOINLINE void
-hydro_internal_wipe(uint8_t *buf, size_t len)
+hydro_internal_wipe(uint8_t *__counted_by(len) buf, size_t len)
 {
 #ifdef HYDRO_INTERNAL_KEEP
     hydro_internal_memset(buf, 0, len);
@@ -236,7 +285,7 @@ hydro_internal_wipe(uint8_t *buf, size_t len)
 }
 
 static void
-hydro_internal_wipe_lanes(uint64_t *lanes, size_t count)
+hydro_internal_wipe_lanes(uint64_t *__counted_by(count) lanes, size_t count)
 {
 #ifdef HYDRO_INTERNAL_KEEP
     size_t i;
@@ -256,7 +305,13 @@ hydro_internal_wipe_lanes(uint64_t *lanes, size_t count)
 #endif
 }
 
-#define HYDRO_INTERNAL_WIPE_OBJECT(PTR) hydro_memzero((PTR), sizeof *(PTR))
+#define HYDRO_INTERNAL_WIPE_OBJECT(PTR)              \
+    do {                                             \
+        __unsafe                                     \
+        {                                            \
+            hydro_memzero((PTR), sizeof *(PTR));     \
+        }                                            \
+    } while (0)
 
 static inline uint32_t
 hydro_internal_load32_le(const uint8_t src[4])
@@ -310,7 +365,8 @@ hydro_internal_ct_nonzero_mask(uint32_t x, uint32_t zero)
 }
 
 static HYDRO_INTERNAL_NOINLINE uint32_t
-hydro_internal_ct_equal(const uint8_t *a, const uint8_t *b, size_t len)
+hydro_internal_ct_equal(const uint8_t *__counted_by(len) a, const uint8_t *__counted_by(len) b,
+                        size_t len)
 {
     uint32_t d = hydro_internal_optblocker;
     size_t   i;
