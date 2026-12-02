@@ -4,7 +4,8 @@
  */
 
 static int
-hydro_internal_hash_setup(uint64_t st[25], const char ctx[HYDRO_CONTEXTBYTES], const uint8_t *key)
+hydro_internal_hash_setup(uint64_t st[25], const char ctx[HYDRO_CONTEXTBYTES],
+                          const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) key)
 {
     if (key == NULL) {
         hydro_internal_unkeyed_setup(st, HYDRO_INTERNAL_MODE_HASH_UNKEYED, ctx);
@@ -20,7 +21,7 @@ hydro_internal_hash_setup(uint64_t st[25], const char ctx[HYDRO_CONTEXTBYTES], c
 
 static void
 hydro_internal_hash_buffer(uint64_t st[25], uint8_t buf[HYDRO_INTERNAL_BLOCKBYTES],
-                           uint8_t *buf_len, const uint8_t *in, size_t len)
+                           uint8_t *buf_len, const uint8_t *__counted_by(len) in, size_t len)
 {
     size_t pos = 0;
     size_t n;
@@ -58,7 +59,8 @@ hydro_internal_hash_end_chunk(hydro_hash_state *state)
 
 /* Returns how many bytes were absorbed. */
 static size_t
-hydro_internal_hash_whole_chunks(hydro_hash_state *state, const uint8_t *in, size_t len)
+hydro_internal_hash_whole_chunks(hydro_hash_state *state, const uint8_t *__counted_by(len) in,
+                                 size_t len)
 {
     uint8_t  cvs[HYDRO_INTERNAL_MAX_WAYS * HYDRO_INTERNAL_CVBYTES];
     uint64_t inner[HYDRO_INTERNAL_INNERLANES];
@@ -80,7 +82,7 @@ hydro_internal_hash_whole_chunks(hydro_hash_state *state, const uint8_t *in, siz
 }
 
 static void
-hydro_internal_hash_absorb(hydro_hash_state *state, const uint8_t *in, size_t len)
+hydro_internal_hash_absorb(hydro_hash_state *state, const uint8_t *__counted_by(len) in, size_t len)
 {
     size_t pos = 0;
     size_t n;
@@ -118,7 +120,8 @@ hydro_internal_hash_absorb(hydro_hash_state *state, const uint8_t *in, size_t le
 
 /* Also wipes `state`. */
 static void
-hydro_internal_hash_finish(hydro_hash_state *state, uint8_t *out, size_t out_len)
+hydro_internal_hash_finish(hydro_hash_state *state, uint8_t *__counted_by(out_len) out,
+                           size_t out_len)
 {
     if (state->multi_chunk != 0) {
         hydro_internal_hash_end_chunk(state);
