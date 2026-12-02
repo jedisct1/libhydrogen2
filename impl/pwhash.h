@@ -63,9 +63,9 @@ hydro_internal_pwhash_chain(uint8_t       chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES
 }
 
 static void
-hydro_internal_pwhash_expand(uint8_t *out, size_t out_len,
+hydro_internal_pwhash_expand(uint8_t *__counted_by(out_len) out, size_t out_len,
                              const uint8_t chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
-                             const char    label[8])
+                             const char label[8])
 {
     uint8_t input[8];
 
@@ -75,25 +75,25 @@ hydro_internal_pwhash_expand(uint8_t *out, size_t out_len,
 }
 
 static void
-hydro_internal_pwhash_start(uint8_t chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES], const uint8_t *prefix,
-                            size_t prefix_len, const char *passwd, size_t passwd_len)
+hydro_internal_pwhash_start(uint8_t chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
+                            const uint8_t *__counted_by(prefix_len) prefix, size_t prefix_len,
+                            const char *_Nullable passwd, size_t passwd_len)
 {
     uint64_t st[25];
 
     hydro_internal_duplex_setup(st, hydro_internal_in(NULL, 0), 0, prefix, prefix_len,
                                 HYDRO_INTERNAL_TRAILER_EMPTY);
-    hydro_internal_deck_absorb(st, hydro_internal_in(passwd, passwd_len), passwd_len,
+    hydro_internal_deck_absorb(st, hydro_internal_in_chars(passwd, passwd_len), passwd_len,
                                HYDRO_INTERNAL_TRAILER_EMPTY);
     hydro_internal_deck_squeeze_final(st, chain, HYDRO_INTERNAL_PWHASH_CHAINBYTES);
 }
 
 static void
-hydro_internal_pwhash_deterministic_chain(uint8_t     chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
-                                          const char *passwd, size_t passwd_len,
-                                          const char     ctx[HYDRO_CONTEXTBYTES],
-                                          const uint8_t *master_key,
-                                          const uint8_t  salt[HYDRO_PWHASH_SALTBYTES],
-                                          uint64_t       opslimit)
+hydro_internal_pwhash_deterministic_chain(
+    uint8_t chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES], const char *_Nullable passwd,
+    size_t passwd_len, const char ctx[HYDRO_CONTEXTBYTES],
+    const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) master_key,
+    const uint8_t salt[HYDRO_PWHASH_SALTBYTES], uint64_t opslimit)
 {
     uint8_t        prefix[1 + 8 + 1 + HYDRO_KEYBYTES + HYDRO_CONTEXTBYTES + HYDRO_PWHASH_SALTBYTES];
     uint8_t *const mk_block = &prefix[1 + 8];
@@ -115,8 +115,8 @@ hydro_internal_pwhash_deterministic_chain(uint8_t     chain[HYDRO_INTERNAL_PWHAS
 }
 
 static void
-hydro_internal_pwhash_base_chain(uint8_t     chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
-                                 const char *passwd, size_t passwd_len,
+hydro_internal_pwhash_base_chain(uint8_t chain[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
+                                 const char *_Nullable passwd, size_t passwd_len,
                                  const uint8_t salt[HYDRO_PWHASH_SALTBYTES], uint64_t opslimit)
 {
     uint8_t prefix[1 + 8 + HYDRO_PWHASH_SALTBYTES];
@@ -189,8 +189,8 @@ hydro_internal_pwhash_seal(uint8_t                             stored[HYDRO_PWHA
 static int
 hydro_internal_pwhash_open(hydro_internal_pwhash_params *params,
                            const uint8_t                 stored[HYDRO_PWHASH_STOREDBYTES],
-                           const uint8_t                *master_keys,
-                           size_t                        key_count)
+                           const uint8_t *__counted_by(key_count * HYDRO_KEYBYTES) master_keys,
+                           size_t key_count)
 {
     uint8_t packed[HYDRO_INTERNAL_PWHASH_PARAMSBYTES];
     int     ret;
@@ -217,8 +217,8 @@ hydro_internal_pwhash_open(hydro_internal_pwhash_params *params,
 
 static int
 hydro_internal_pwhash_check(uint8_t h_base[HYDRO_INTERNAL_PWHASH_CHAINBYTES],
-                            const hydro_internal_pwhash_params *params, const char *passwd,
-                            size_t passwd_len, uint64_t opslimit_max)
+                            const hydro_internal_pwhash_params *params,
+                            const char *_Nullable passwd, size_t passwd_len, uint64_t opslimit_max)
 {
     uint8_t  proof[HYDRO_INTERNAL_PWHASH_CHAINBYTES];
     uint32_t ok;
