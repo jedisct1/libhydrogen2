@@ -70,7 +70,8 @@ hydro_internal_labeled_setup(uint64_t st[25], const uint8_t key[32], const char 
 
 /* The secret part of the key can have up to 128 bytes. */
 static void
-hydro_internal_expand_seed(uint8_t *key, size_t secret_len, const uint8_t seed[HYDRO_SEEDBYTES],
+hydro_internal_expand_seed(uint8_t *__counted_by(HYDRO_HEADERBYTES + secret_len) key,
+                           size_t secret_len, const uint8_t seed[HYDRO_SEEDBYTES],
                            const char secret_label[8], const char id_label[8])
 {
     uint64_t st[25];

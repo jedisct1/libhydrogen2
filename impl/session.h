@@ -63,7 +63,8 @@ hydro_internal_nonce_setup(uint64_t st[25], const uint8_t key[HYDRO_KEYBYTES], u
 /* `inner` is the end of the state before the message was absorbed. */
 static void
 hydro_internal_bo_xor(const uint64_t inner[HYDRO_INTERNAL_INNERLANES],
-                      const uint8_t tag[HYDRO_TAGBYTES], uint8_t *buf, size_t len)
+                      const uint8_t  tag[HYDRO_TAGBYTES], uint8_t *__counted_by(len) buf,
+                      size_t len)
 {
     uint64_t st[25];
 
@@ -94,8 +95,9 @@ hydro_internal_tag_ok(const uint64_t st[25], const uint8_t tag[HYDRO_TAGBYTES])
  * Both functions work in place, and `st` is then ready for the next message.
  */
 static void
-hydro_internal_bo_encrypt(uint64_t st[25], uint8_t *buf, size_t len, const uint8_t *ad,
-                          size_t adlen, uint8_t tag[HYDRO_TAGBYTES])
+hydro_internal_bo_encrypt(uint64_t st[25], uint8_t *__counted_by(len) buf, size_t len,
+                          const uint8_t *__counted_by(adlen) ad, size_t adlen,
+                          uint8_t tag[HYDRO_TAGBYTES])
 {
     uint64_t inner[HYDRO_INTERNAL_INNERLANES];
 
@@ -116,8 +118,9 @@ hydro_internal_bo_encrypt(uint64_t st[25], uint8_t *buf, size_t len, const uint8
 
 /* The buffer is decrypted even if the tag is wrong. */
 static uint32_t
-hydro_internal_bo_decrypt(uint64_t st[25], uint8_t *buf, size_t len, const uint8_t *ad,
-                          size_t adlen, const uint8_t tag[HYDRO_TAGBYTES])
+hydro_internal_bo_decrypt(uint64_t st[25], uint8_t *__counted_by(len) buf, size_t len,
+                          const uint8_t *__counted_by(adlen) ad, size_t adlen,
+                          const uint8_t tag[HYDRO_TAGBYTES])
 {
     if (len == 0) {
         hydro_internal_deck_absorb(st, ad, adlen, HYDRO_INTERNAL_TRAILER_AD_ONLY);
@@ -196,8 +199,9 @@ hydro_internal_session_start(hydro_session *session, bool is_keyed)
 }
 
 static void
-hydro_internal_session_setup(hydro_session *session, const uint8_t *key, size_t key_len,
-                             const uint8_t *block, size_t block_len, bool is_keyed)
+hydro_internal_session_setup(hydro_session *session, const uint8_t *__counted_by(key_len) key,
+                             size_t key_len, const uint8_t *__counted_by(block_len) block,
+                             size_t block_len, bool is_keyed)
 {
     hydro_internal_duplex_setup(session->st, key, key_len, block, block_len,
                                 HYDRO_INTERNAL_TRAILER_INIT);
@@ -368,8 +372,9 @@ hydro_session_init_with_nonce(hydro_session *session, const char ctx[HYDRO_CONTE
 }
 
 static int
-hydro_internal_encrypt_check(const hydro_session *session, const uint8_t *c, size_t c_maxlen,
-                             const void *m, size_t mlen, const void *ad, size_t adlen)
+hydro_internal_encrypt_check(const hydro_session *_Nullable session, const uint8_t *_Nullable c,
+                             size_t c_maxlen, const void *_Nullable m, size_t mlen,
+                             const void *_Nullable ad, size_t adlen)
 {
     if (session == NULL || c == NULL || (m == NULL && mlen > 0) || (ad == NULL && adlen > 0)) {
         return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
@@ -381,8 +386,9 @@ hydro_internal_encrypt_check(const hydro_session *session, const uint8_t *c, siz
 }
 
 static int
-hydro_internal_decrypt_check(const hydro_session *session, const void *m, size_t m_maxlen,
-                             const uint8_t *c, size_t clen, const void *ad, size_t adlen)
+hydro_internal_decrypt_check(const hydro_session *_Nullable session, const void *_Nullable m,
+                             size_t m_maxlen, const uint8_t *_Nullable c, size_t clen,
+                             const void *_Nullable ad, size_t adlen)
 {
     if (session == NULL || c == NULL || (m == NULL && m_maxlen > 0) || (ad == NULL && adlen > 0)) {
         return HYDRO_INTERNAL_MISUSE(BAD_ARGUMENT);
@@ -394,8 +400,9 @@ hydro_internal_decrypt_check(const hydro_session *session, const void *m, size_t
 }
 
 static int
-hydro_internal_detached_check(const hydro_session *session, const void *buf, size_t buf_len,
-                              const uint8_t *tag, const void *ad, size_t adlen)
+hydro_internal_detached_check(const hydro_session *_Nullable session, const void *_Nullable buf,
+                              size_t buf_len, const uint8_t *_Nullable tag,
+                              const void *_Nullable ad, size_t adlen)
 {
     if (session == NULL || tag == NULL || (buf == NULL && buf_len > 0) ||
         (ad == NULL && adlen > 0)) {
