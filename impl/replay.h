@@ -3,15 +3,15 @@
  * Words are cleared when the window moves over them.
  */
 
-static inline uint64_t *
+__unsafe static inline uint64_t *__counted_by(word_count)
 hydro_internal_replay_bitmap(const hydro_replay_window *win, size_t word_count)
 {
     (void) word_count;
 
-    return (uint64_t *) win->bitmap;
+    return __unsafe_forge_bidi_indexable(uint64_t *, win->bitmap, word_count * sizeof(uint64_t));
 }
 
-static inline bool
+__unsafe static inline bool
 hydro_internal_replay_configured(const hydro_replay_window *win)
 {
     return win->bitmap != NULL && win->word_count >= 2;
@@ -58,7 +58,7 @@ hydro_internal_replay_mark(hydro_replay_window *win, uint64_t msg_id)
     }
 }
 
-static void
+__unsafe static void
 hydro_internal_replay_install(hydro_replay_window *win, uint64_t *bitmap, size_t word_count)
 {
     win->bitmap     = bitmap;
