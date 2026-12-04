@@ -6,7 +6,7 @@
  * The generator needs a noise source, so this enables the ADC.
  * Call hydro_init() before using the radio or the ADC, and don't call hydro_random_reseed() after.
  */
-static int
+__unsafe static int
 hydro_internal_entropy(uint8_t seed[32])
 {
     int i;

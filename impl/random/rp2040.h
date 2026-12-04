@@ -9,7 +9,7 @@
  */
 #define HYDRO_INTERNAL_PICO_READS 1024
 
-static int
+__unsafe static int
 hydro_internal_entropy(uint8_t seed[32])
 {
     uint64_t st[25];

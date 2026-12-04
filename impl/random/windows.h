@@ -9,7 +9,7 @@ BOOLEAN NTAPI RtlGenRandom(PVOID RandomBuffer, ULONG RandomBufferLength);
 #    pragma comment(lib, "advapi32.lib")
 #endif
 
-static int
+__unsafe static int
 hydro_internal_entropy(uint8_t seed[32])
 {
     return RtlGenRandom(seed, 32) ? 0 : -1;

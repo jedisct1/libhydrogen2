@@ -1,7 +1,7 @@
 #include <nrf_soc.h>
 
 /* The SoftDevice has to be enabled, because it owns the generator. */
-static int
+__unsafe static int
 hydro_internal_entropy(uint8_t seed[32])
 {
     uint32_t timeout = 0x100000U;

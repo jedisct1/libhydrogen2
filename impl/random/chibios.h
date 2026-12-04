@@ -4,7 +4,7 @@
 #    error "Set HAL_USE_TRNG to TRUE in halconf.h, or build with -DHYDRO_CUSTOM_RANDOM"
 #endif
 
-static int
+__unsafe static int
 hydro_internal_entropy(uint8_t seed[32])
 {
     /* trngStart() returns nothing before ChibiOS 21.11. */

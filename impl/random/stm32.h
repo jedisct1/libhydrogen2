@@ -8,7 +8,7 @@
 #    error "This STM32 has no random number generator: build with -DHYDRO_CUSTOM_RANDOM"
 #endif
 
-static int
+__unsafe static int
 hydro_internal_stm32_read(uint32_t *word)
 {
     uint32_t timeout = 0x100000U;
@@ -26,7 +26,7 @@ hydro_internal_stm32_read(uint32_t *word)
 }
 
 /* The application has to configure the clock of the generator. */
-static int
+__unsafe static int
 hydro_internal_entropy(uint8_t seed[32])
 {
     uint32_t previous;

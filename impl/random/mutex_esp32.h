@@ -2,12 +2,12 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
-static SemaphoreHandle_t hydro_internal_rng_mutex;
-static StaticSemaphore_t hydro_internal_rng_mutex_storage;
-static portMUX_TYPE      hydro_internal_rng_mutex_guard = portMUX_INITIALIZER_UNLOCKED;
+__unsafe static SemaphoreHandle_t hydro_internal_rng_mutex;
+__unsafe static StaticSemaphore_t hydro_internal_rng_mutex_storage;
+__unsafe static portMUX_TYPE      hydro_internal_rng_mutex_guard = portMUX_INITIALIZER_UNLOCKED;
 
 /* FreeRTOS can't initialize a mutex statically, and _lock_acquire() allocates memory. */
-static void
+__unsafe static void
 hydro_internal_rng_lock(void)
 {
     taskENTER_CRITICAL(&hydro_internal_rng_mutex_guard);
@@ -20,7 +20,7 @@ hydro_internal_rng_lock(void)
     }
 }
 
-static void
+__unsafe static void
 hydro_internal_rng_unlock(void)
 {
     (void) xSemaphoreGive(hydro_internal_rng_mutex);
