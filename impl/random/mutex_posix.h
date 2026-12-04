@@ -1,13 +1,13 @@
 #include <pthread.h>
 
-static pthread_mutex_t hydro_internal_rng_mutex = PTHREAD_MUTEX_INITIALIZER;
+__unsafe static pthread_mutex_t hydro_internal_rng_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 #if !defined(__ANDROID__)
-static int hydro_internal_rng_cancel_state; /* Protected by the lock */
+__unsafe static int hydro_internal_rng_cancel_state; /* Protected by the lock */
 #endif
 
 /* If a thread was cancelled in open(), read() or close(), nobody would release the lock. */
-static void
+__unsafe static void
 hydro_internal_rng_lock(void)
 {
 #if defined(__ANDROID__)
@@ -25,7 +25,7 @@ hydro_internal_rng_lock(void)
 #endif
 }
 
-static void
+__unsafe static void
 hydro_internal_rng_unlock(void)
 {
 #if defined(__ANDROID__)

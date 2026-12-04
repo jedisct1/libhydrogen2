@@ -16,9 +16,9 @@ typedef struct hydro_internal_rng {
     uint8_t initialized;
 } hydro_internal_rng;
 
-static hydro_internal_rng hydro_internal_rng_global;
+__unsafe static hydro_internal_rng hydro_internal_rng_global;
 
-static hydro_internal_rng *
+static hydro_internal_rng *_Static
 hydro_internal_rng_get(void)
 {
     return &hydro_internal_rng_global;
@@ -37,7 +37,7 @@ hydro_internal_rng_setup(hydro_internal_rng *rng, const uint8_t seed[HYDRO_SEEDB
 }
 
 static void
-hydro_internal_rng_mix(hydro_internal_rng *rng, const uint8_t *in, size_t len)
+hydro_internal_rng_mix(hydro_internal_rng *rng, const uint8_t *__counted_by(len) in, size_t len)
 {
     hydro_internal_deck_absorb(rng->session.st, in, len, HYDRO_INTERNAL_TRAILER_AD_ONLY);
     hydro_session_ratchet(&rng->session);
@@ -70,10 +70,10 @@ hydro_internal_rng_reseed(hydro_internal_rng *rng)
 }
 
 /* After a fork(), the child forgets the state of its parent. */
-static hydro_internal_rng *
+static hydro_internal_rng *_Static
 hydro_internal_rng_acquire(void)
 {
-    hydro_internal_rng *rng = hydro_internal_rng_get();
+    hydro_internal_rng *_Static rng = hydro_internal_rng_get();
 
     HYDRO_INTERNAL_RNG_LOCK();
 #if HYDRO_INTERNAL_POSIX
@@ -100,7 +100,7 @@ hydro_internal_rng_require_seed(hydro_internal_rng *rng)
 }
 
 static void
-hydro_internal_rng_draw(hydro_internal_rng *rng, uint8_t *out, size_t len)
+hydro_internal_rng_draw(hydro_internal_rng *rng, uint8_t *__counted_by(len) out, size_t len)
 {
     uint8_t block[8];
 
@@ -264,7 +264,7 @@ hydro_random_reseed(void)
 }
 
 #ifdef HYDRO_TEST_HOOKS
-void
+__unsafe void
 hydro_internal_test_rng_set_counter(uint64_t counter)
 {
     hydro_internal_rng_get()->counter = counter;

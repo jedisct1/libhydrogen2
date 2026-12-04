@@ -37,7 +37,10 @@ hydro_internal_wait_for_dev_random(void)
     pfd.events  = POLLIN;
     pfd.revents = 0;
     do {
-        ret = poll(&pfd, 1, -1);
+        __unsafe
+        {
+            ret = poll(&pfd, 1, -1);
+        }
     } while (ret < 0 && (errno == EINTR || errno == EAGAIN));
     (void) close(pfd.fd);
 
@@ -77,7 +80,7 @@ hydro_internal_read_dev_urandom(uint8_t seed[32])
 }
 #endif
 
-static int
+__unsafe static int
 hydro_internal_entropy(uint8_t seed[32])
 {
 #ifdef HYDRO_INTERNAL_HAS_GETENTROPY
