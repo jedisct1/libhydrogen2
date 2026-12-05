@@ -77,7 +77,8 @@ hydro_internal_kx_rekey(hydro_session *hs, bool is_keyed)
 }
 
 static void
-hydro_internal_kx_mix_psk(hydro_session *hs, const uint8_t *psk)
+hydro_internal_kx_mix_psk(hydro_session                                                 *hs,
+                          const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) psk)
 {
     uint8_t block[1 + HYDRO_KEYBYTES];
 
@@ -188,7 +189,8 @@ hydro_internal_kx_tag_ok(hydro_session *hs, const uint8_t tag[HYDRO_TAGBYTES])
 }
 
 static void
-hydro_internal_kx_encrypt(hydro_session *hs, uint8_t *buf, size_t len)
+hydro_internal_kx_encrypt(hydro_session                                        *hs,
+                          uint8_t *__counted_by(len + HYDRO_TAGBYTES) buf, size_t len)
 {
     hydro_internal_bo_encrypt(hs->st, buf, len, hydro_internal_in(NULL, 0), 0, &buf[len]);
     hydro_internal_session_rewind(hs, HYDRO_TAGBYTES);
@@ -211,8 +213,10 @@ hydro_internal_kx_finish(hydro_session *hs, hydro_session_pair *pair,
 
 /* For the patterns where the Initiator already knows the key of the Responder. */
 static void
-hydro_internal_kx_start_to(hydro_session *hs, uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES],
-                           const uint8_t *psk, const uint8_t pk[HYDRO_KX_PUBLICKEYBYTES])
+hydro_internal_kx_start_to(hydro_session *hs, uint8_t pattern,
+                           const char     ctx[HYDRO_CONTEXTBYTES],
+                           const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) psk,
+                           const uint8_t  pk[HYDRO_KX_PUBLICKEYBYTES])
 {
     uint8_t digest[32];
 
@@ -227,8 +231,9 @@ hydro_internal_kx_start_to(hydro_session *hs, uint8_t pattern, const char ctx[HY
 
 static void
 hydro_internal_kx_initiate(hydro_session *hs, uint8_t packet1[HYDRO_KEM_PACKETBYTES],
-                           uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES], const uint8_t *psk,
-                           const uint8_t peer_pk[HYDRO_KX_PUBLICKEYBYTES])
+                           uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES],
+                           const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) psk,
+                           const uint8_t  peer_pk[HYDRO_KX_PUBLICKEYBYTES])
 {
     hydro_internal_kx_start_to(hs, pattern, ctx, psk, peer_pk);
     hydro_internal_memcpy(packet1, peer_pk, HYDRO_HEADERBYTES);
@@ -241,13 +246,21 @@ hydro_internal_kx_initiate(hydro_session *hs, uint8_t packet1[HYDRO_KEM_PACKETBY
  * If it's not valid, don't try the other keys: the packet was for that one.
  */
 static bool
-hydro_internal_kx_respond_keyring(hydro_session *hs, uint8_t *out, size_t len,
-                                  const uint8_t *packet1, uint8_t pattern,
-                                  const char ctx[HYDRO_CONTEXTBYTES], const uint8_t *psk,
-                                  const hydro_kx_keypair *kps, size_t count)
+hydro_internal_kx_respond_keyring(hydro_session *hs, uint8_t *__counted_by(len) out, size_t len,
+                                  const uint8_t *__counted_by(HYDRO_KEM_PACKETBYTES + len +
+                                                              HYDRO_TAGBYTES) packet1,
+                                  uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES],
+                                  const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) psk,
+                                  const hydro_kx_keypair *static_kps, size_t count)
 {
-    size_t i;
+    const hydro_kx_keypair *kps;
+    size_t                  i;
 
+    __unsafe
+    {
+        kps = __unsafe_forge_bidi_indexable(const hydro_kx_keypair *, static_kps,
+                                            count * sizeof *static_kps);
+    }
     for (i = 0; i < count; i++) {
         if (!hydro_internal_header_match(packet1, kps[i].pk) ||
             !hydro_internal_kx_keypair_ok(&kps[i])) {
@@ -418,8 +431,8 @@ hydro_kx_nk_2(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_NK_PACKET
  * This works on a copy, because a bad packet must not change `state`.
  */
 static int
-hydro_internal_kx_nk_3(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *packet2,
-                       size_t packet2_len, uint8_t step)
+hydro_internal_kx_nk_3(hydro_kx_state *_Nullable state, hydro_session_pair *_Nullable pair,
+                       const uint8_t *_Nullable packet2, size_t packet2_len, uint8_t step)
 {
     hydro_session  hs;
     const uint8_t *in;
@@ -550,9 +563,11 @@ hydro_kx_kk_2(hydro_session_pending *pending, uint8_t packet2[HYDRO_KX_KK_PACKET
  */
 static HYDRO_INTERNAL_NOINLINE void
 hydro_internal_kx_kk_find_and_reply(hydro_session *hs, hydro_session_pending *pending,
-                                    uint8_t        packet2[HYDRO_KX_KK_PACKET2BYTES],
-                                    const uint8_t  payload[HYDRO_INTERNAL_KK_PAYLOADBYTES],
-                                    const uint8_t *pks, size_t count)
+                                    uint8_t       packet2[HYDRO_KX_KK_PACKET2BYTES],
+                                    const uint8_t payload[HYDRO_INTERNAL_KK_PAYLOADBYTES],
+                                    const uint8_t *__counted_by(count * HYDRO_KX_PUBLICKEYBYTES)
+                                        pks,
+                                    size_t count)
 {
     const uint32_t      zero = hydro_internal_optblocker;
     const uint32_t      id   = hydro_internal_load32_le(payload);
@@ -655,7 +670,8 @@ hydro_kx_kk_3(hydro_kx_state *state, hydro_session_pair *pair, const uint8_t *pa
 }
 
 static void
-hydro_internal_kx_psk_header(uint8_t header[HYDRO_HEADERBYTES], const uint8_t *psk)
+hydro_internal_kx_psk_header(uint8_t        header[HYDRO_HEADERBYTES],
+                            const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) psk)
 {
     if (psk != NULL) {
         hydro_internal_memcpy(header, psk, HYDRO_HEADERBYTES);
@@ -667,7 +683,8 @@ hydro_internal_kx_psk_header(uint8_t header[HYDRO_HEADERBYTES], const uint8_t *p
 /* The first packet of XX and NN has the same layout: a header, an ephemeral key and a tag. */
 static void
 hydro_internal_kx_e_start(hydro_session *hs, uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES],
-                          const uint8_t *psk, const uint8_t packet1[HYDRO_KX_XX_PACKET1BYTES])
+                          const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) psk,
+                          const uint8_t packet1[HYDRO_KX_XX_PACKET1BYTES])
 {
     hydro_internal_kx_start(hs, pattern, ctx);
     hydro_session_absorb(hs, packet1, HYDRO_HEADERBYTES);
@@ -677,7 +694,8 @@ hydro_internal_kx_e_start(hydro_session *hs, uint8_t pattern, const char ctx[HYD
 
 static void
 hydro_internal_kx_e_send(hydro_kx_state *state, uint8_t packet1[HYDRO_KX_XX_PACKET1BYTES],
-                         uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES], const uint8_t *psk)
+                         uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES],
+                         const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) psk)
 {
     hydro_internal_kx_psk_header(packet1, psk);
     hydro_internal_kx_ephemeral(&state->eph_sk, &packet1[HYDRO_HEADERBYTES]);
@@ -687,7 +705,8 @@ hydro_internal_kx_e_send(hydro_kx_state *state, uint8_t packet1[HYDRO_KX_XX_PACK
 
 static bool
 hydro_internal_kx_e_receive(hydro_session *hs, const uint8_t packet1[HYDRO_KX_XX_PACKET1BYTES],
-                            uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES], const uint8_t *psk)
+                            uint8_t pattern, const char ctx[HYDRO_CONTEXTBYTES],
+                            const uint8_t *_Nullable __counted_by_or_null(HYDRO_KEYBYTES) psk)
 {
     uint8_t header[HYDRO_HEADERBYTES];
 
