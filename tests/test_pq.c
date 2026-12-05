@@ -11,7 +11,9 @@
 #define HYDRO_TEST_HOOKS       1
 #define HYDRO_DEBUG_MISUSE     1
 #define HYDRO_NO_PLATFORM_TRNG 1
-#include "../hydrogen.c"
+#ifndef __SAFE_C__
+#    include "../hydrogen.c"
+#endif
 
 #include <signal.h>
 #include <sys/types.h>
@@ -20,6 +22,19 @@
 
 #include "check.h"
 #include "watch.h"
+
+/* safecc rejects NULL where a pointer is required, and the tests do that on purpose. */
+#ifdef __SAFE_C__
+static void *
+null(void)
+{
+    static void *volatile p;
+
+    return p;
+}
+#    undef NULL
+#    define NULL null()
+#endif
 
 #define TAGBYTES HYDRO_TAGBYTES
 #define CTBYTES  HYDRO_INTERNAL_CTBYTES
