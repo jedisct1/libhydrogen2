@@ -4,6 +4,7 @@
 #   make check      tests that run on this computer
 #   make profiles   compiles the library with different options
 #   make sanitize   make check, with ASan and UBSan
+#   make safe       the library compiled with safecc, and its tests
 #   make cross      microcontrollers, without a C library (needs clang)
 #
 # TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
@@ -13,6 +14,7 @@ ifeq ($(origin CC),default)
 CC = clang
 endif
 CLANG   ?= clang
+SAFECC  ?= safecc
 OPT     ?= -O2
 BUILD   ?= build
 TAGBYTES ?= 32
@@ -43,6 +45,8 @@ DEFS_noexp   = -DHYDRO_NO_UOV_EXPANDED
 DEFS_notrng  = -DHYDRO_NO_PLATFORM_TRNG -DHYDRO_DEBUG_MISUSE
 DEFS_hooks   = $(HOOKDEFS) -DHYDRO_DEBUG_MISUSE
 DEFS_strict  = -DHYDRO_STRICT_C99 $(HOOKDEFS)
+DEFS_test    = $(TESTDEFS)
+DEFS_misuse  = $(TESTDEFS) -DHYDRO_DEBUG_MISUSE
 
 BAREMETAL   = $(CLANG) $(WARN) -ffreestanding -Os $(BAREDEFS) $(PPFLAGS)
 TARGET_m4   = --target=thumbv7em-none-eabi -mcpu=cortex-m4
@@ -51,7 +55,7 @@ TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check profiles sanitize cross clean FORCE
+.PHONY: all lib check profiles sanitize safe cross clean FORCE
 all: lib
 lib: $(BUILD)/libhydrogen.a
 
@@ -59,7 +63,7 @@ $(BUILD):
 	mkdir -p $@
 
 # This file only changes with the tools and their options, and then everything has to be built and tested again.
-CONFIG = $(CC) $(CFLAGS) $(PPFLAGS)
+CONFIG = $(CC) $(CFLAGS) $(PPFLAGS), $(SAFECC)
 $(BUILD)/config: FORCE | $(BUILD)
 	@echo '$(CONFIG)' | cmp -s - $@ || echo '$(CONFIG)' > $@
 
@@ -96,6 +100,24 @@ check: $(TESTS:%=%.ok)
 sanitize:
 	$(MAKE) check BUILD=$(BUILD)/san \
 	    CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+
+SAFE = $(SAFECC) -std=c99 -Wall -Wextra -Werror -Wno-unused-function -O2 $(PPFLAGS)
+$(BUILD)/safe-%.o: $(LIBSRC) | $(BUILD)
+	$(SAFE) $(DEFS_$*) -c hydrogen.c -o $@
+
+# Only the library is written in Safe C, not the tests.
+# test_pq.c includes the library, so here it's included as a system header, that safecc doesn't check.
+$(BUILD)/safe_test_vectors: tests/test_vectors.c $(BUILD)/safe-test.o $(TESTHDR)
+	$(CC) $(ALL) $(TESTDEFS) $< $(BUILD)/safe-test.o -o $@
+$(BUILD)/safe_test_api: tests/test_api.c $(BUILD)/safe-misuse.o $(TESTHDR)
+	$(CC) $(ALL) $(TESTDEFS) -DHYDRO_DEBUG_MISUSE $< $(BUILD)/safe-misuse.o -o $@
+
+$(BUILD)/safe_test_pq: tests/test_pq.c $(LIBSRC) $(TESTHDR) | $(BUILD)
+	printf '#include "hydrogen.c"\n#include <test_pq.c>\n' > $@.c
+	$(SAFE) $(TESTDEFS) -DHYDRO_DEBUG_MISUSE -isystem tests $@.c -o $@
+
+safe: $(PROFILES:%=$(BUILD)/safe-%.o) \
+      $(BUILD)/safe_test_vectors.ok $(BUILD)/safe_test_api.ok $(BUILD)/safe_test_pq.ok
 
 profiles: $(PROFILES:%=$(BUILD)/profile-%.o)
 $(BUILD)/profile-%.o: $(LIBSRC) | $(BUILD)
