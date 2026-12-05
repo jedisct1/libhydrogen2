@@ -48,14 +48,14 @@ hydro_internal_mlkem_prf(uint8_t out[HYDRO_INTERNAL_MLKEM_PRFBYTES], const uint8
 }
 
 static void
-hydro_internal_mlkem_h(uint8_t out[32], const uint8_t *in, size_t len)
+hydro_internal_mlkem_h(uint8_t out[32], const uint8_t *__counted_by(len) in, size_t len)
 {
     hydro_internal_prf(out, 32, hydro_internal_in(NULL, 0), 0, in, len,
                        HYDRO_INTERNAL_TRAILER_MLKEM_H);
 }
 
 static void
-hydro_internal_mlkem_g(uint8_t out[64], const uint8_t *in, size_t len)
+hydro_internal_mlkem_g(uint8_t out[64], const uint8_t *__counted_by(len) in, size_t len)
 {
     hydro_internal_prf(out, 64, hydro_internal_in(NULL, 0), 0, in, len,
                        HYDRO_INTERNAL_TRAILER_MLKEM_G);

@@ -1,5 +1,6 @@
 static void
-hydro_internal_ct_copy(uint8_t *dst, const uint8_t *src, size_t len, uint32_t mask)
+hydro_internal_ct_copy(uint8_t *__counted_by(len) dst, const uint8_t *__counted_by(len) src,
+                       size_t len, uint32_t mask)
 {
     size_t i;
 
@@ -20,7 +21,8 @@ hydro_internal_stream_start(uint64_t st[25])
 
 /* `index` is the first block to read. */
 static void
-hydro_internal_stream_read(uint8_t *out, size_t len, const uint64_t st[25], uint64_t index)
+hydro_internal_stream_read(uint8_t *__counted_by(len) out, size_t len, const uint64_t st[25],
+                           uint64_t index)
 {
     uint64_t scratch[25];
     size_t   n = 0;

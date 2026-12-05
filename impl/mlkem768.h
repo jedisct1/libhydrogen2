@@ -419,8 +419,11 @@ hydro_internal_mlkem_ek_ok(const uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES])
  * Not inlined, so that `part` only takes stack space when it's needed.
  */
 static HYDRO_INTERNAL_NOINLINE uint32_t
-hydro_internal_mlkem_output(uint8_t *ct, const uint8_t *expected, int index,
-                            const uint16_t p[HYDRO_INTERNAL_MLKEM_N])
+hydro_internal_mlkem_output(uint8_t *_Nullable
+                            __counted_by_or_null(HYDRO_INTERNAL_MLKEM_CTBYTES) ct,
+                            const uint8_t *_Nullable
+                            __counted_by_or_null(HYDRO_INTERNAL_MLKEM_CTBYTES) expected,
+                            int index, const uint16_t p[HYDRO_INTERNAL_MLKEM_N])
 {
     const size_t offset = (size_t) index * HYDRO_INTERNAL_MLKEM_UBYTES;
     uint8_t      part[HYDRO_INTERNAL_MLKEM_UBYTES];
@@ -448,7 +451,10 @@ hydro_internal_mlkem_output(uint8_t *ct, const uint8_t *expected, int index,
  * Comparing small parts avoids having a second ciphertext on the stack.
  */
 static HYDRO_INTERNAL_NOINLINE uint32_t
-hydro_internal_mlkem_encrypt(uint8_t *ct, const uint8_t *expected,
+hydro_internal_mlkem_encrypt(uint8_t *_Nullable
+                             __counted_by_or_null(HYDRO_INTERNAL_MLKEM_CTBYTES) ct,
+                             const uint8_t *_Nullable
+                             __counted_by_or_null(HYDRO_INTERNAL_MLKEM_CTBYTES) expected,
                              const uint8_t ek[HYDRO_INTERNAL_MLKEM_EKBYTES], const uint8_t m[32],
                              const uint8_t coins[32])
 {
