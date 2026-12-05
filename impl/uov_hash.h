@@ -31,8 +31,8 @@ hydro_internal_uov_stream_start(hydro_internal_uov_stream *stream,
 }
 
 static void
-hydro_internal_uov_stream_read(const hydro_internal_uov_stream *stream, uint8_t *out, size_t len,
-                               uint32_t index)
+hydro_internal_uov_stream_read(const hydro_internal_uov_stream *stream,
+                               uint8_t *__counted_by(len) out, size_t len, uint32_t index)
 {
     hydro_internal_stream_read(out, len, stream->st, index);
 }

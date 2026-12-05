@@ -71,8 +71,9 @@ hydro_sign_set_key_id(hydro_sign_keypair *kp, uint32_t key_id)
 }
 
 static void
-hydro_internal_sign_hash(uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES], const uint8_t *m,
-                         size_t mlen, const char ctx[HYDRO_CONTEXTBYTES])
+hydro_internal_sign_hash(uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES],
+                         const uint8_t *__counted_by(mlen) m, size_t mlen,
+                         const char ctx[HYDRO_CONTEXTBYTES])
 {
     uint64_t st[25];
 
@@ -103,9 +104,11 @@ hydro_internal_sign_release(uint8_t csig[HYDRO_SIGN_BYTES], uint8_t candidate[HY
 
 /* The message is hashed twice, in case something goes wrong with the first digest. */
 static int
-hydro_internal_sign_message(uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *m, size_t mlen,
-                            const char    ctx[HYDRO_CONTEXTBYTES],
-                            const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES], const uint8_t *o_p1_s)
+hydro_internal_sign_message(uint8_t csig[HYDRO_SIGN_BYTES], const uint8_t *__counted_by(mlen) m,
+                            size_t mlen, const char ctx[HYDRO_CONTEXTBYTES],
+                            const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES],
+                            const uint8_t *_Nullable
+                            __counted_by_or_null(HYDRO_INTERNAL_UOV_OP1SBYTES) o_p1_s)
 {
     uint8_t candidate[HYDRO_SIGN_BYTES];
     uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES];

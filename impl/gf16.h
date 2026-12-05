@@ -28,7 +28,7 @@ typedef struct hydro_internal_gfmasks {
 } hydro_internal_gfmasks;
 
 HYDRO_INTERNAL_INLINE uint32_t
-hydro_internal_gf_get(const uint8_t *elems, size_t len, size_t i)
+hydro_internal_gf_get(const uint8_t *__counted_by(len) elems, size_t len, size_t i)
 {
     (void) len;
 

@@ -63,7 +63,7 @@ HYDRO_INTERNAL_STATIC_ASSERT(uov_p2_start,
 #    define HYDRO_INTERNAL_UOV_FAULT_V 3
 #    define HYDRO_INTERNAL_UOV_FAULT_L 4
 
-int hydro_internal_test_uov_fault = 0;
+__unsafe int hydro_internal_test_uov_fault = 0;
 
 #    define HYDRO_INTERNAL_UOV_FAULT(WHERE, X)                              \
         do {                                                                \
@@ -193,9 +193,11 @@ hydro_internal_uov_public(uint8_t       pk_seed[HYDRO_INTERNAL_UOV_PKSEEDBYTES],
 
 /* total += x[row] * (the sum of x[first + i] * entries[i]) */
 static void
-hydro_internal_uov_add_stored_row(hydro_internal_gfsum *total, const uint8_t *entries, size_t count,
-                                  const uint8_t x[HYDRO_INTERNAL_UOV_WBYTES], size_t row,
-                                  size_t first)
+hydro_internal_uov_add_stored_row(hydro_internal_gfsum *total,
+                                  const uint8_t *__counted_by(count * HYDRO_INTERNAL_GFVEC_BYTES)
+                                      entries,
+                                  size_t count, const uint8_t x[HYDRO_INTERNAL_UOV_WBYTES],
+                                  size_t row, size_t first)
 {
     const uint32_t zero = hydro_internal_optblocker;
     hydro_internal_gfsum sum;
@@ -494,10 +496,11 @@ hydro_internal_uov_expand_s(uint8_t       s[HYDRO_INTERNAL_UOV_P2BYTES],
 
 /* Returns the counter that worked, or -1. */
 static int
-hydro_internal_uov_create(uint8_t        csig[HYDRO_SIGN_BYTES],
-                          const uint8_t  sk[HYDRO_SIGN_SECRETKEYBYTES],
-                          const uint8_t  msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES],
-                          const uint8_t *o_p1_s)
+hydro_internal_uov_create(uint8_t       csig[HYDRO_SIGN_BYTES],
+                          const uint8_t sk[HYDRO_SIGN_SECRETKEYBYTES],
+                          const uint8_t msg_digest[HYDRO_INTERNAL_UOV_MSGDIGESTBYTES],
+                          const uint8_t *_Nullable
+                          __counted_by_or_null(HYDRO_INTERNAL_UOV_OP1SBYTES) o_p1_s)
 {
     uint8_t  rnd[16];
     uint8_t  y[HYDRO_INTERNAL_GFVEC_BYTES];
