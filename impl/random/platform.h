@@ -41,6 +41,8 @@
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_rp2040.h"
 #elif defined(STM32F4) || defined(STM32L4)
 #    define HYDRO_INTERNAL_RNG_BACKEND "stm32.h"
+#elif defined(__AVR__)
+#    define HYDRO_INTERNAL_RNG_BACKEND "avr.h"
 #endif
 
 #ifndef HYDRO_INTERNAL_POSIX
