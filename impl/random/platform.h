@@ -8,6 +8,10 @@
  */
 
 #if HYDRO_INTERNAL_STRICT_C99
+/* These have to be first, because they can also run on top of another system. */
+#elif defined(__ZEPHYR__)
+#    define HYDRO_INTERNAL_RNG_BACKEND "zephyr.h"
+#    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_zephyr.h"
 #elif defined(CHIBIOS)
 #    define HYDRO_INTERNAL_RNG_BACKEND "chibios.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_chibios.h"
