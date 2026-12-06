@@ -12,6 +12,9 @@
 #elif defined(__ZEPHYR__)
 #    define HYDRO_INTERNAL_RNG_BACKEND "zephyr.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_zephyr.h"
+#elif defined(RIOT_VERSION)
+#    define HYDRO_INTERNAL_RNG_BACKEND "riot.h"
+#    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_riot.h"
 #elif defined(CHIBIOS)
 #    define HYDRO_INTERNAL_RNG_BACKEND "chibios.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_chibios.h"
