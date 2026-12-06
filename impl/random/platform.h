@@ -26,6 +26,9 @@
 #    define HYDRO_INTERNAL_POSIX       1
 #    define HYDRO_INTERNAL_RNG_BACKEND "unix.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_posix.h"
+#elif defined(__CHERIOT__)
+#    define HYDRO_INTERNAL_RNG_BACKEND "cheriot.h"
+#    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_cheriot.h"
 #elif defined(ESP32) || defined(ESP_PLATFORM)
 #    define HYDRO_INTERNAL_RNG_BACKEND "esp32.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_esp32.h"
