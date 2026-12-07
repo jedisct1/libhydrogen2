@@ -1,0 +1,72 @@
+#!/bin/sh
+# Compiles the library for every platform it has an entropy source for.
+# Usage: [TAGBYTES=n] tests/platforms/check.sh [CC]
+#
+# The SDKs are not needed: the directories next to this script have the few declarations that the library uses.
+# clang compiles for the CPU of the platform, and other compilers only check the code, for the CPU of the host.
+
+cd "$(dirname "$0")/../.." || exit 1
+
+CC=${1:-clang}
+TAG=-DHYDRO_TAGBYTES=${TAGBYTES-32}
+WARN="-Wall -Wextra -Werror $TAG"
+MOCKS=tests/platforms
+
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+failed=0
+
+result() {
+    if [ "$2" -eq 0 ]; then
+        echo "ok      $1"
+    else
+        echo "FAILED  $1"
+        sed 's/^/        /' "$tmp/log" | head -40
+        failed=1
+    fi
+}
+
+# compile <CPU flags for clang> <directory> <flags>
+compile() {
+    cpu=$1
+    dir=$2
+    shift 2
+    if $CC --version | grep -q clang; then
+        $CC $cpu -nostdlibinc -isystem $MOCKS/libc -isystem "$MOCKS/$dir" $WARN -O0 "$@" \
+            -c hydrogen.c -o "$tmp/hydrogen.o" >"$tmp/log" 2>&1
+    else
+        $CC -U__unix__ -U__unix -Uunix -U__linux__ -U__linux -Ulinux -isystem "$MOCKS/$dir" \
+            $WARN "$@" -fsyntax-only hydrogen.c >"$tmp/log" 2>&1
+    fi
+}
+
+# accepts <name> <CPU flags for clang> <directory> <flags>
+accepts() {
+    name=$1
+    shift
+    compile "$@"
+    result "$name" $?
+    compile "$@" -DHYDRO_NO_PQ
+    result "$name, HYDRO_NO_PQ" $?
+}
+
+# rejects <name> <expected error> <CPU flags for clang> <directory> <flags>
+rejects() {
+    name=$1
+    error=$2
+    shift 2
+    ! compile "$@" -DHYDRO_NO_PQ && grep -q "error.*$error" "$tmp/log"
+    result "$name is rejected" $?
+}
+
+m4='--target=thumbv7em-none-eabi -mcpu=cortex-m4'
+rv32='--target=riscv32-none-elf -march=rv32imc -mabi=ilp32'
+# clang can't reliably generate code for this one yet.
+xtensa='--target=xtensa -fsyntax-only -Wno-unused-command-line-argument'
+
+accepts ESP32 "$xtensa" esp32 -std=gnu23 -DESP_PLATFORM
+accepts ESP32-C3 "$rv32" esp32 -std=gnu17 -DESP_PLATFORM
+
+rejects 'An unknown platform' HYDRO_CUSTOM_RANDOM "$m4" libc
+
+exit $failed

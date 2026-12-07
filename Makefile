@@ -5,6 +5,7 @@
 #   make profiles   compiles the library with different options
 #   make sanitize   make check, with ASan and UBSan
 #   make safe       the library compiled with safecc, and its tests
+#   make platforms  entropy sources, with mock SDKs
 #   make cross      microcontrollers, without a C library (needs clang)
 #
 # TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
@@ -55,7 +56,7 @@ TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check profiles sanitize safe cross clean FORCE
+.PHONY: all lib check profiles sanitize safe platforms cross clean FORCE
 all: lib
 lib: $(BUILD)/libhydrogen.a
 
@@ -118,6 +119,9 @@ $(BUILD)/safe_test_pq: tests/test_pq.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 
 safe: $(PROFILES:%=$(BUILD)/safe-%.o) \
       $(BUILD)/safe_test_vectors.ok $(BUILD)/safe_test_api.ok $(BUILD)/safe_test_pq.ok
+
+platforms:
+	ZIG="$(ZIG)" sh tests/platforms/check.sh "$(CC)"
 
 profiles: $(PROFILES:%=$(BUILD)/profile-%.o)
 $(BUILD)/profile-%.o: $(LIBSRC) | $(BUILD)
