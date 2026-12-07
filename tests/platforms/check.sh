@@ -59,13 +59,23 @@ rejects() {
     result "$name is rejected" $?
 }
 
+m0plus='--target=thumbv6m-none-eabi -mcpu=cortex-m0plus'
 m4='--target=thumbv7em-none-eabi -mcpu=cortex-m4'
+m33='--target=thumbv8m.main-none-eabi -mcpu=cortex-m33'
 rv32='--target=riscv32-none-elf -march=rv32imc -mabi=ilp32'
 # clang can't reliably generate code for this one yet.
 xtensa='--target=xtensa -fsyntax-only -Wno-unused-command-line-argument'
 
 accepts ESP32 "$xtensa" esp32 -std=gnu23 -DESP_PLATFORM
 accepts ESP32-C3 "$rv32" esp32 -std=gnu17 -DESP_PLATFORM
+
+accepts nRF52832 "$m4" nrf52 -std=c99 -DNRF52832_XXAA
+accepts nRF52840 "$m4" nrf52 -std=c99 -DNRF52840_XXAA
+
+pico='-std=gnu11 -DPICO_BUILD=1'
+accepts RP2040 "$m0plus" rp2040 $pico -DLIB_PICO_RAND=1
+accepts RP2350 "$m33" rp2040 $pico -DLIB_PICO_RAND=1
+rejects 'RP2040 without pico_rand' pico_rand "$m0plus" rp2040 $pico
 
 rejects 'An unknown platform' HYDRO_CUSTOM_RANDOM "$m4" libc
 
