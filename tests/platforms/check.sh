@@ -66,6 +66,10 @@ rv32='--target=riscv32-none-elf -march=rv32imc -mabi=ilp32'
 # clang can't reliably generate code for this one yet.
 xtensa='--target=xtensa -fsyntax-only -Wno-unused-command-line-argument'
 
+accepts 'ChibiOS 21.11' "$m4" chibios -std=c99 -DCHIBIOS
+accepts 'ChibiOS 20.3' "$m4" chibios -std=c99 -DCHIBIOS -DCHIBIOS_20_3
+rejects 'ChibiOS without HAL_USE_TRNG' HYDRO_CUSTOM_RANDOM "$m4" chibios -DCHIBIOS -DHAL_USE_TRNG=0
+
 accepts ESP32 "$xtensa" esp32 -std=gnu23 -DESP_PLATFORM
 accepts ESP32-C3 "$rv32" esp32 -std=gnu17 -DESP_PLATFORM
 
@@ -76,6 +80,13 @@ pico='-std=gnu11 -DPICO_BUILD=1'
 accepts RP2040 "$m0plus" rp2040 $pico -DLIB_PICO_RAND=1
 accepts RP2350 "$m33" rp2040 $pico -DLIB_PICO_RAND=1
 rejects 'RP2040 without pico_rand' pico_rand "$m0plus" rp2040 $pico
+
+accepts STM32F407 "$m4" stm32 -std=gnu11 -DSTM32F4 -DSTM32F407xx
+accepts STM32F410 "$m4" stm32 -std=gnu11 -DSTM32F4 -DSTM32F410Rx
+accepts STM32L476 "$m4" stm32 -std=gnu11 -DSTM32L4 -DSTM32L476xx
+rejects STM32F411 HYDRO_CUSTOM_RANDOM "$m4" stm32 -DSTM32F4 -DSTM32F411xE
+accepts 'STM32F411, HYDRO_CUSTOM_RANDOM' "$m4" stm32 -DSTM32F4 -DSTM32F411xE \
+    -DHYDRO_CUSTOM_RANDOM
 
 rejects 'An unknown platform' HYDRO_CUSTOM_RANDOM "$m4" libc
 
