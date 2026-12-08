@@ -16,6 +16,7 @@ CC = clang
 endif
 CLANG   ?= clang
 SAFECC  ?= safecc
+ZIG     ?= zig
 OPT     ?= -O2
 BUILD   ?= build
 TAGBYTES ?= 32
@@ -64,7 +65,7 @@ $(BUILD):
 	mkdir -p $@
 
 # This file only changes with the tools and their options, and then everything has to be built and tested again.
-CONFIG = $(CC) $(CFLAGS) $(PPFLAGS), $(SAFECC)
+CONFIG = $(CC) $(CFLAGS) $(PPFLAGS), $(ZIG), $(SAFECC)
 $(BUILD)/config: FORCE | $(BUILD)
 	@echo '$(CONFIG)' | cmp -s - $@ || echo '$(CONFIG)' > $@
 

@@ -4,10 +4,12 @@
 #
 # The SDKs are not needed: the directories next to this script have the few declarations that the library uses.
 # clang compiles for the CPU of the platform, and other compilers only check the code, for the CPU of the host.
+# Windows, macOS and the BSDs need zig.
 
 cd "$(dirname "$0")/../.." || exit 1
 
 CC=${1:-clang}
+ZIG=${ZIG:-/opt/zig/bin/zig}
 TAG=-DHYDRO_TAGBYTES=${TAGBYTES-32}
 WARN="-Wall -Wextra -Werror $TAG"
 MOCKS=tests/platforms
@@ -59,6 +61,28 @@ rejects() {
     result "$name is rejected" $?
 }
 
+# hosted <name> <compiler> <flags>
+hosted() {
+    name=$1
+    cc=$2
+    shift 2
+    for pq in '' -DHYDRO_NO_PQ; do
+        $cc $WARN -O0 -std=c99 "$@" $pq -c hydrogen.c -o "$tmp/hydrogen.o" >"$tmp/log" 2>&1
+        result "$name${pq:+, HYDRO_NO_PQ}" $?
+    done
+}
+
+# runs <name> <compiler> <runner>
+runs() {
+    if ! command -v "$3" >/dev/null; then
+        echo "skipped running on $1: no $3"
+        return
+    fi
+    $2 $WARN -O2 -std=c99 -I. hydrogen.c $MOCKS/run.c -o "$tmp/run.exe" >"$tmp/log" 2>&1 &&
+        "$3" "$tmp/run.exe" >>"$tmp/log" 2>&1
+    result "$1, running" $?
+}
+
 m0plus='--target=thumbv6m-none-eabi -mcpu=cortex-m0plus'
 m4='--target=thumbv7em-none-eabi -mcpu=cortex-m4'
 m33='--target=thumbv8m.main-none-eabi -mcpu=cortex-m33'
@@ -105,6 +129,21 @@ if [ "$(uname)" = Linux ]; then
     $CC $WARN -Wno-unused-function -O2 -std=c99 -I. $MOCKS/linux.c -o "$tmp/linux" >"$tmp/log" 2>&1 &&
         "$tmp/linux" >>"$tmp/log" 2>&1
     result 'Linux without getrandom()' $?
+fi
+
+if command -v "$ZIG" >/dev/null; then
+    hosted Windows "$ZIG cc -target x86_64-windows-gnu"
+    hosted macOS "$ZIG cc -target aarch64-macos"
+    hosted 'macOS 10.11' "$ZIG cc -target x86_64-macos" -mmacosx-version-min=10.11
+    hosted FreeBSD "$ZIG cc -target x86_64-freebsd"
+    hosted OpenBSD "$ZIG cc -target x86_64-openbsd"
+    hosted NetBSD "$ZIG cc -target x86_64-netbsd"
+    hosted Linux "$ZIG cc -target x86_64-linux-musl"
+    WINEDEBUG=-all
+    export WINEDEBUG
+    runs Windows "$ZIG cc -target x86_64-windows-gnu" wine
+else
+    echo "skipped Windows, macOS, the BSDs and Linux: no zig"
 fi
 
 exit $failed
