@@ -65,6 +65,8 @@ m33='--target=thumbv8m.main-none-eabi -mcpu=cortex-m33'
 rv32='--target=riscv32-none-elf -march=rv32imc -mabi=ilp32'
 # clang can't reliably generate code for this one yet.
 xtensa='--target=xtensa -fsyntax-only -Wno-unused-command-line-argument'
+# At -O0, clang runs out of registers for this one.
+avr='--target=avr'
 
 riot='-std=c11 -DRIOT_VERSION="2026.10"'
 accepts RIOT "$m4" riot $riot -DMODULE_PERIPH_HWRNG=1
@@ -91,6 +93,11 @@ accepts STM32L476 "$m4" stm32 -std=gnu11 -DSTM32L4 -DSTM32L476xx
 rejects STM32F411 HYDRO_CUSTOM_RANDOM "$m4" stm32 -DSTM32F4 -DSTM32F411xE
 accepts 'STM32F411, HYDRO_CUSTOM_RANDOM' "$m4" stm32 -DSTM32F4 -DSTM32F411xE \
     -DHYDRO_CUSTOM_RANDOM
+
+# The post-quantum functions need objects that are larger than what an AVR can address.
+compile "$avr -mmcu=atmega328p" avr -O2 -std=gnu11 -D__AVR__ -D__AVR_ATmega328P__ -DHYDRO_NO_PQ
+result 'ATmega328P, HYDRO_NO_PQ' $?
+rejects ATtiny85 HYDRO_CUSTOM_RANDOM "$avr -mmcu=attiny85" avr -D__AVR__ -D__AVR_ATtiny85__
 
 rejects 'An unknown platform' HYDRO_CUSTOM_RANDOM "$m4" libc
 
