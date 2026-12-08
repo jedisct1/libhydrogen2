@@ -66,6 +66,10 @@ rv32='--target=riscv32-none-elf -march=rv32imc -mabi=ilp32'
 # clang can't reliably generate code for this one yet.
 xtensa='--target=xtensa -fsyntax-only -Wno-unused-command-line-argument'
 
+riot='-std=c11 -DRIOT_VERSION="2026.10"'
+accepts RIOT "$m4" riot $riot -DMODULE_PERIPH_HWRNG=1
+rejects 'RIOT without periph_hwrng' HYDRO_CUSTOM_RANDOM "$m4" riot $riot
+
 accepts 'ChibiOS 21.11' "$m4" chibios -std=c99 -DCHIBIOS
 accepts 'ChibiOS 20.3' "$m4" chibios -std=c99 -DCHIBIOS -DCHIBIOS_20_3
 rejects 'ChibiOS without HAL_USE_TRNG' HYDRO_CUSTOM_RANDOM "$m4" chibios -DCHIBIOS -DHAL_USE_TRNG=0
