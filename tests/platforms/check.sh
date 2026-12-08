@@ -101,4 +101,10 @@ rejects ATtiny85 HYDRO_CUSTOM_RANDOM "$avr -mmcu=attiny85" avr -D__AVR__ -D__AVR
 
 rejects 'An unknown platform' HYDRO_CUSTOM_RANDOM "$m4" libc
 
+if [ "$(uname)" = Linux ]; then
+    $CC $WARN -Wno-unused-function -O2 -std=c99 -I. $MOCKS/linux.c -o "$tmp/linux" >"$tmp/log" 2>&1 &&
+        "$tmp/linux" >>"$tmp/log" 2>&1
+    result 'Linux without getrandom()' $?
+fi
+
 exit $failed
