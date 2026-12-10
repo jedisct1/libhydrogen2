@@ -87,6 +87,8 @@ hydro_internal_tag_ok(const uint64_t st[25], const uint8_t tag[HYDRO_TAGBYTES])
     ok = ~hydro_internal_ct_nonzero_mask((uint32_t) (diff | diff >> 32), hydro_internal_optblocker);
     ok &= 1U;
 
+    HYDRO_INTERNAL_PUBLIC(&ok, sizeof ok);
+
     return ok;
 }
 
@@ -166,6 +168,7 @@ hydro_internal_open(uint64_t st[25], void *m, const uint8_t *c, size_t clen, con
     }
     ok = hydro_internal_bo_decrypt(st, out, mlen, hydro_internal_in(ad, adlen), adlen, tag);
     ok &= allowed;
+    HYDRO_INTERNAL_PUBLIC(&ok, sizeof ok);
     if (ok == 0) {
         hydro_internal_memset(out, 0, mlen);
     }

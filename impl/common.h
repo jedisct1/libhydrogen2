@@ -43,6 +43,11 @@
 #    define HYDRO_INTERNAL_INLINE static inline
 #endif
 
+/* Something computed from a secret, but that is not a secret. Tests can define this. */
+#ifndef HYDRO_INTERNAL_PUBLIC
+#    define HYDRO_INTERNAL_PUBLIC(PTR, LEN) ((void) 0)
+#endif
+
 #define HYDRO_INTERNAL_MIN(A, B) ((A) < (B) ? (A) : (B))
 
 #define HYDRO_INTERNAL_STATIC_ASSERT(NAME, COND) \
@@ -258,6 +263,7 @@ hydro_internal_copy_lanes(uint64_t *__counted_by(count) dst,
 
 /* Without this, compilers remove writes to memory that is never read again. */
 #if HYDRO_INTERNAL_GNUC
+/* CHERIoT doesn't accept a pointer or a uintptr_t here. */
 #    define HYDRO_INTERNAL_KEEP(P)                                         \
         do {                                                               \
             __unsafe                                                       \
@@ -381,5 +387,7 @@ hydro_internal_ct_equal(const uint8_t *__counted_by(len) a, const uint8_t *__cou
 static inline bool
 hydro_internal_verdict(uint32_t ok)
 {
+    HYDRO_INTERNAL_PUBLIC(&ok, sizeof ok);
+
     return ok == 1U;
 }

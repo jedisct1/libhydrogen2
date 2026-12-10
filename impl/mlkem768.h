@@ -170,6 +170,7 @@ hydro_internal_mlkem_sample_uniform(uint16_t p[HYDRO_INTERNAL_MLKEM_N], const ui
     uint32_t d1, d2;
     int      i = 0;
 
+    HYDRO_INTERNAL_PUBLIC(rho, 32);
     hydro_internal_mlkem_xof_start(&xof, rho, (uint8_t) x, (uint8_t) y);
     while (i < HYDRO_INTERNAL_MLKEM_N) {
         if (len - pos < 3) {

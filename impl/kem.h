@@ -7,6 +7,8 @@ HYDRO_INTERNAL_STATIC_ASSERT(kem_packetbytes, HYDRO_KEM_PACKETBYTES ==
 static bool
 hydro_internal_kx_pk_ok(const uint8_t pk[HYDRO_KX_PUBLICKEYBYTES])
 {
+    HYDRO_INTERNAL_PUBLIC(pk, 1);
+
     return pk[0] == HYDRO_SUITE_ID &&
            hydro_internal_verdict(hydro_internal_mlkem_ek_ok(&pk[HYDRO_HEADERBYTES]));
 }

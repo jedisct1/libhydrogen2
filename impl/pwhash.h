@@ -197,6 +197,7 @@ hydro_internal_pwhash_open(hydro_internal_pwhash_params *params,
 
     ret = hydro_secretbox_decrypt_keyring(packed, sizeof packed, stored, HYDRO_PWHASH_STOREDBYTES,
                                           0, HYDRO_INTERNAL_PWHASH_CTX, master_keys, key_count);
+    HYDRO_INTERNAL_PUBLIC(packed, HYDRO_INTERNAL_PWHASH_SALT);
     params->opslimit_base = hydro_internal_load64_le(&packed[HYDRO_INTERNAL_PWHASH_BASE]);
     params->opslimit_curr = hydro_internal_load64_le(&packed[HYDRO_INTERNAL_PWHASH_CURR]);
     hydro_internal_memcpy(params->salt, &packed[HYDRO_INTERNAL_PWHASH_SALT], sizeof params->salt);
