@@ -8,6 +8,10 @@
 #   make platforms  entropy sources, with mock SDKs
 #   make cross      microcontrollers, without a C library (needs clang)
 #
+# These look for branches and memory accesses that depend on secrets:
+#
+#   make ct         on this computer (needs valgrind)
+#
 # TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
 
 # make predefines CC.
@@ -57,7 +61,7 @@ TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check profiles sanitize safe platforms cross clean FORCE
+.PHONY: all lib check profiles sanitize safe platforms cross ct clean FORCE
 all: lib
 lib: $(BUILD)/libhydrogen.a
 
@@ -120,6 +124,15 @@ $(BUILD)/safe_test_pq: tests/test_pq.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 
 safe: $(PROFILES:%=$(BUILD)/safe-%.o) \
       $(BUILD)/safe_test_vectors.ok $(BUILD)/safe_test_api.ok $(BUILD)/safe_test_pq.ok
+
+CTLEVELS = O1 O2 O3 Os
+$(CTLEVELS:%=$(BUILD)/test_ct-%): $(BUILD)/test_ct-%: tests/test_ct.c $(LIBSRC) $(TESTHDR) | $(BUILD)
+	$(CC) -$* -g -std=gnu99 -Wall -Wextra -Wno-unused-function $(PPFLAGS) $< -o $@
+CTRUNS = $(foreach level,$(CTLEVELS),$(foreach ways,1 2 4,$(BUILD)/ct-$(level)-$(ways).ok))
+$(CTRUNS): $(BUILD)/ct-%.ok: $(CTLEVELS:%=$(BUILD)/test_ct-%)
+	valgrind -q --error-exitcode=1 $(BUILD)/test_ct-$(subst -, ,$*)
+	@touch $@
+ct: $(CTRUNS)
 
 platforms:
 	ZIG="$(ZIG)" sh tests/platforms/check.sh "$(CC)"
