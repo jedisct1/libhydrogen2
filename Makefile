@@ -11,6 +11,7 @@
 # These look for branches and memory accesses that depend on secrets:
 #
 #   make ct         on this computer (needs valgrind)
+#   make ct-qemu    on other CPUs, branches only (needs zig and qemu)
 #
 # TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
 
@@ -61,7 +62,7 @@ TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check profiles sanitize safe platforms cross ct clean FORCE
+.PHONY: all lib check profiles sanitize safe platforms cross ct ct-qemu clean FORCE
 all: lib
 lib: $(BUILD)/libhydrogen.a
 
@@ -133,6 +134,12 @@ $(CTRUNS): $(BUILD)/ct-%.ok: $(CTLEVELS:%=$(BUILD)/test_ct-%)
 	valgrind -q --error-exitcode=1 $(BUILD)/test_ct-$(subst -, ,$*)
 	@touch $@
 ct: $(CTRUNS)
+
+CTCPUS = riscv32 riscv64 powerpc cortex-m0
+$(CTCPUS:%=$(BUILD)/branches-%.ok): $(BUILD)/branches-%.ok: tests/branches.sh tests/test_branches.c $(LIBSRC) | $(BUILD)
+	ZIG="$(ZIG)" sh $< $* $(BUILD)
+	@touch $@
+ct-qemu: $(CTCPUS:%=$(BUILD)/branches-%.ok)
 
 platforms:
 	ZIG="$(ZIG)" sh tests/platforms/check.sh "$(CC)"
