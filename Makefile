@@ -5,6 +5,7 @@
 #   make profiles   compiles the library with different options
 #   make sanitize   make check, with ASan and UBSan
 #   make safe       the library compiled with safecc, and its tests
+#   make qemu       the tests on other CPUs (needs zig and qemu)
 #   make platforms  entropy sources, with mock SDKs
 #   make cross      microcontrollers, without a C library (needs clang)
 #
@@ -62,7 +63,7 @@ TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check profiles sanitize safe platforms cross ct ct-qemu clean FORCE
+.PHONY: all lib check profiles sanitize safe qemu platforms cross ct ct-qemu clean FORCE
 all: lib
 lib: $(BUILD)/libhydrogen.a
 
@@ -140,6 +141,13 @@ $(CTCPUS:%=$(BUILD)/branches-%.ok): $(BUILD)/branches-%.ok: tests/branches.sh te
 	ZIG="$(ZIG)" sh $< $* $(BUILD)
 	@touch $@
 ct-qemu: $(CTCPUS:%=$(BUILD)/branches-%.ok)
+
+CPUS = aarch64 aarch64-sha3 arm x86 mips s390x
+QEMURUNS = $(foreach test,vectors api pq,$(CPUS:%=$(BUILD)/qemu-$(test)-%.ok))
+$(QEMURUNS): $(BUILD)/qemu-%.ok: tests/qemu.sh $(wildcard tests/*.c) $(LIBSRC) $(TESTHDR) | $(BUILD)
+	ZIG="$(ZIG)" sh $< $* $(BUILD)
+	@touch $@
+qemu: $(QEMURUNS)
 
 platforms:
 	ZIG="$(ZIG)" sh tests/platforms/check.sh "$(CC)"
