@@ -42,7 +42,7 @@
 #define HYDRO_WARN_UNUSED_RESULT
 #endif
 
-/* This makes clang reject contexts that are too long, when it can see them. */
+/* These make clang reject buffers that are too small, and contexts that are too long, when it can see them. */
 #if !HYDRO_INTERNAL_STRICT_C99 && defined(__clang__) && !defined(__SAFE_C__)
 #define HYDRO_INTERNAL_REJECT_IF(COND, TEXT)             \
     _Pragma("clang diagnostic push")                     \
@@ -50,11 +50,15 @@
     __attribute__((diagnose_if(COND, TEXT, "error")))    \
     _Pragma("clang diagnostic pop")
 
+#define HYDRO_CHECK_SIZE(P, N) \
+    HYDRO_INTERNAL_REJECT_IF(__builtin_object_size(P, 1) < (N), "`" #P "` needs " #N " bytes")
+
 #define HYDRO_CHECK_CTX                                                            \
     HYDRO_INTERNAL_REJECT_IF(__builtin_object_size(ctx, 1) < HYDRO_CONTEXTBYTES || \
                                  __builtin_strlen(ctx) > HYDRO_CONTEXTBYTES,       \
                              "the context must have 8 characters")
 #else
+#define HYDRO_CHECK_SIZE(P, N)
 #define HYDRO_CHECK_CTX
 #endif
 
@@ -213,12 +217,15 @@ void hydro_session_init_deterministic(hydro_session *session,
 int  hydro_session_init_key(hydro_session *session,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_init(hydro_session *session,
                         uint8_t        header_out[HYDRO_SESSION_HEADERBYTES],
                         const char     ctx[HYDRO_CONTEXTBYTES],
                         const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(header_out, HYDRO_SESSION_HEADERBYTES)
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_open(hydro_session *session,
@@ -226,6 +233,7 @@ int  hydro_session_open(hydro_session *session,
                         size_t         header_in_len,
                         const char     ctx[HYDRO_CONTEXTBYTES],
                         const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_open_keyring(hydro_session *session,
@@ -241,6 +249,7 @@ int  hydro_session_init_with_nonce(hydro_session *session,
                                    const uint8_t  key[HYDRO_KEYBYTES],
                                    const void    *nonce,
                                    size_t         nonce_len)
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -253,6 +262,8 @@ int hydro_session_encrypt(hydro_session *session,
                           size_t         mlen,
                           const void    *ad,
                           size_t         adlen)
+    HYDRO_CHECK_SIZE(c, c_maxlen)
+    HYDRO_CHECK_SIZE(c, mlen + HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_session_decrypt(hydro_session *session,
@@ -262,6 +273,7 @@ int hydro_session_decrypt(hydro_session *session,
                           size_t         clen,
                           const void    *ad,
                           size_t         adlen)
+    HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_session_encrypt_detached(hydro_session *session,
@@ -270,6 +282,7 @@ int hydro_session_encrypt_detached(hydro_session *session,
                                    uint8_t        tag[HYDRO_TAGBYTES],
                                    const void    *ad,
                                    size_t         adlen)
+    HYDRO_CHECK_SIZE(tag, HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_session_decrypt_detached(hydro_session *session,
@@ -278,6 +291,7 @@ int hydro_session_decrypt_detached(hydro_session *session,
                                    const uint8_t  tag[HYDRO_TAGBYTES],
                                    const void    *ad,
                                    size_t         adlen)
+    HYDRO_CHECK_SIZE(tag, HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -290,6 +304,8 @@ int hydro_session_encrypt_final(hydro_session *session,
                                 size_t         mlen,
                                 const void    *ad,
                                 size_t         adlen)
+    HYDRO_CHECK_SIZE(c, c_maxlen)
+    HYDRO_CHECK_SIZE(c, mlen + HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_session_decrypt_final(hydro_session *session,
@@ -299,6 +315,7 @@ int hydro_session_decrypt_final(hydro_session *session,
                                 size_t         clen,
                                 const void    *ad,
                                 size_t         adlen)
+    HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -312,6 +329,8 @@ int hydro_session_encrypt_at(const hydro_session *session,
                              uint64_t             msg_id,
                              const void          *ad,
                              size_t               adlen)
+    HYDRO_CHECK_SIZE(c, c_maxlen)
+    HYDRO_CHECK_SIZE(c, mlen + HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_session_decrypt_at(const hydro_session *session,
@@ -322,6 +341,7 @@ int hydro_session_decrypt_at(const hydro_session *session,
                              uint64_t             msg_id,
                              const void          *ad,
                              size_t               adlen)
+    HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_session_encrypt_detached_at(const hydro_session *session,
@@ -331,6 +351,7 @@ int hydro_session_encrypt_detached_at(const hydro_session *session,
                                       uint64_t             msg_id,
                                       const void          *ad,
                                       size_t               adlen)
+    HYDRO_CHECK_SIZE(tag, HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_session_decrypt_detached_at(const hydro_session *session,
@@ -340,6 +361,7 @@ int hydro_session_decrypt_detached_at(const hydro_session *session,
                                       uint64_t             msg_id,
                                       const void          *ad,
                                       size_t               adlen)
+    HYDRO_CHECK_SIZE(tag, HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -409,6 +431,7 @@ int hydro_session_decrypt_at_window(const hydro_session *session,
                                     uint64_t             msg_id,
                                     const void          *ad,
                                     size_t               adlen)
+    HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -526,6 +549,7 @@ int  hydro_session_admit(hydro_session_pending *pending,
                          size_t                 clen,
                          const void            *ad,
                          size_t                 adlen)
+    HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_admit_at(hydro_session_pending *pending,
@@ -539,6 +563,7 @@ int  hydro_session_admit_at(hydro_session_pending *pending,
                             uint64_t               msg_id,
                             const void            *ad,
                             size_t                 adlen)
+    HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
 void hydro_session_pending_wipe(hydro_session_pending *pending);
