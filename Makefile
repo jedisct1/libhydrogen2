@@ -29,8 +29,10 @@ TAGBYTES ?= 32
 
 WARN     = -std=c99 -Wall -Wextra -pedantic -Werror -Werror=incompatible-pointer-types
 CFLAGS  ?= $(OPT)
+# The test scripts read TAGBYTES from the environment.
 PPFLAGS  = -I. -DHYDRO_TAGBYTES=$(TAGBYTES)
-# One word, and one of these values.
+export TAGBYTES
+# One word, and one of these values, since the scripts use it as a number.
 ifneq ($(words $(TAGBYTES)) $(filter 8 16 24 32,$(TAGBYTES)),1 $(TAGBYTES))
 $(error TAGBYTES must be 8, 16, 24 or 32)
 endif
@@ -103,7 +105,11 @@ $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(B
 	$<
 	@touch $@
 
-check: $(TESTS:%=%.ok)
+check: $(TESTS:%=%.ok) $(BUILD)/negative.ok
+
+$(BUILD)/negative.ok: tests/negative_compile.sh $(LIBSRC)
+	CC="$(CC)" sh $<
+	@touch $@
 
 sanitize:
 	$(MAKE) check BUILD=$(BUILD)/san \
