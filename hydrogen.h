@@ -113,7 +113,8 @@ void  hydro_custom_abort(void);
 #endif
 
 #ifdef HYDRO_CUSTOM_RANDOM
-int   hydro_random_custom_fill(uint8_t seed[HYDRO_SEEDBYTES]);
+int   hydro_random_custom_fill(uint8_t seed[HYDRO_SEEDBYTES])
+    HYDRO_CHECK_SIZE(seed, HYDRO_SEEDBYTES);
 #endif
 
 #ifdef HYDRO_CUSTOM_RANDOM_LOCK
@@ -176,16 +177,22 @@ void  hydro_debug_misuse(hydro_misuse code);
 #define HYDRO_KEYBYTES              (HYDRO_HEADERBYTES + 32)
 #define HYDRO_KEY_ID_ANONYMOUS      0U
 
-void     hydro_keygen(uint8_t key[HYDRO_KEYBYTES]);
+void     hydro_keygen(uint8_t key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES);
 
 void     hydro_keygen_deterministic(uint8_t       key[HYDRO_KEYBYTES],
-                                    const uint8_t seed[HYDRO_SEEDBYTES]);
+                                    const uint8_t seed[HYDRO_SEEDBYTES])
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(seed, HYDRO_SEEDBYTES);
 
-uint8_t  hydro_header_suite_id(const uint8_t hdr[HYDRO_HEADERBYTES]);
+uint8_t  hydro_header_suite_id(const uint8_t hdr[HYDRO_HEADERBYTES])
+    HYDRO_CHECK_SIZE(hdr, HYDRO_HEADERBYTES);
 
-uint32_t hydro_header_key_id(const uint8_t hdr[HYDRO_HEADERBYTES]);
+uint32_t hydro_header_key_id(const uint8_t hdr[HYDRO_HEADERBYTES])
+    HYDRO_CHECK_SIZE(hdr, HYDRO_HEADERBYTES);
 
-void     hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id);
+void     hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id)
+    HYDRO_CHECK_SIZE(hdr, HYDRO_HEADERBYTES);
 
 
 /* ------------------------------------------------------------------------ */
@@ -447,6 +454,9 @@ int hydro_secretbox_encrypt(uint8_t       *c,
                             uint64_t       msg_id,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(c, c_maxlen)
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(c, mlen + HYDRO_SECRETBOX_HEADERBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_secretbox_decrypt(void          *m,
@@ -456,6 +466,8 @@ int hydro_secretbox_decrypt(void          *m,
                             uint64_t       msg_id,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(m, m_maxlen)
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_secretbox_decrypt_keyring(void          *m,
@@ -466,6 +478,7 @@ int hydro_secretbox_decrypt_keyring(void          *m,
                                     const char     ctx[HYDRO_CONTEXTBYTES],
                                     const uint8_t *keys,
                                     size_t         key_count)
+    HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -491,6 +504,7 @@ typedef struct hydro_hash_state {
 int hydro_hash_init(hydro_hash_state *state,
                     const char        ctx[HYDRO_CONTEXTBYTES],
                     const uint8_t     key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_hash_update(hydro_hash_state *state, const void *in, size_t in_len)
@@ -505,6 +519,7 @@ int hydro_hash_hash(uint8_t       *out,
                     size_t         in_len,
                     const char     ctx[HYDRO_CONTEXTBYTES],
                     const uint8_t  key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -514,6 +529,8 @@ int hydro_kdf_derive(uint8_t       subkey[HYDRO_KEYBYTES],
                      uint64_t      subkey_id,
                      const char    ctx[HYDRO_CONTEXTBYTES],
                      const uint8_t master_key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(subkey, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kdf_derive_bytes(uint8_t       *out,
@@ -521,6 +538,7 @@ int hydro_kdf_derive_bytes(uint8_t       *out,
                            uint64_t       subkey_id,
                            const char     ctx[HYDRO_CONTEXTBYTES],
                            const uint8_t  master_key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -961,6 +979,9 @@ int hydro_pwhash_deterministic(uint8_t       derived_key[HYDRO_KEYBYTES],
                                const uint8_t master_key[HYDRO_KEYBYTES],
                                const uint8_t salt[HYDRO_PWHASH_SALTBYTES],
                                uint64_t      opslimit)
+    HYDRO_CHECK_SIZE(derived_key, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(salt, HYDRO_PWHASH_SALTBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_deterministic_bytes(uint8_t       *out,
@@ -971,6 +992,8 @@ int hydro_pwhash_deterministic_bytes(uint8_t       *out,
                                      const uint8_t  master_key[HYDRO_KEYBYTES],
                                      const uint8_t  salt[HYDRO_PWHASH_SALTBYTES],
                                      uint64_t       opslimit)
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(salt, HYDRO_PWHASH_SALTBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -983,6 +1006,9 @@ int hydro_pwhash_create(uint8_t       stored[HYDRO_PWHASH_STOREDBYTES],
                         const char    ctx[HYDRO_CONTEXTBYTES],
                         const uint8_t master_key[HYDRO_KEYBYTES],
                         uint64_t      opslimit)
+    HYDRO_CHECK_SIZE(stored, HYDRO_PWHASH_STOREDBYTES)
+    HYDRO_CHECK_SIZE(static_key_out, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_verify(const uint8_t *stored,
@@ -991,6 +1017,7 @@ int hydro_pwhash_verify(const uint8_t *stored,
                         size_t         passwd_len,
                         const uint8_t  master_key[HYDRO_KEYBYTES],
                         uint64_t       opslimit_max)
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_verify_keyring(const uint8_t *stored,
@@ -1010,18 +1037,23 @@ int hydro_pwhash_derive_static_key(uint8_t        static_key[HYDRO_KEYBYTES],
                                    const char     ctx[HYDRO_CONTEXTBYTES],
                                    const uint8_t  master_key[HYDRO_KEYBYTES],
                                    uint64_t       opslimit_max)
+    HYDRO_CHECK_SIZE(static_key, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_reencrypt(uint8_t       *stored,
                            size_t         stored_len,
                            const uint8_t  master_key[HYDRO_KEYBYTES],
                            const uint8_t  new_master_key[HYDRO_KEYBYTES])
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
+    HYDRO_CHECK_SIZE(new_master_key, HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_upgrade(uint8_t       *stored,
                          size_t         stored_len,
                          const uint8_t  master_key[HYDRO_KEYBYTES],
                          uint64_t       opslimit_new)
+    HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 typedef struct hydro_pwhash_info {
@@ -1053,7 +1085,8 @@ void     hydro_random_buf(void *out, size_t out_len);
 
 void     hydro_random_buf_deterministic(void          *out,
                                         size_t         out_len,
-                                        const uint8_t  seed[HYDRO_SEEDBYTES]);
+                                        const uint8_t  seed[HYDRO_SEEDBYTES])
+    HYDRO_CHECK_SIZE(seed, HYDRO_SEEDBYTES);
 
 void     hydro_random_inject_entropy(const void *entropy, size_t entropy_len);
 
@@ -1068,7 +1101,8 @@ void  hydro_memzero(void *pnt, size_t len);
 
 bool  hydro_equal(const void *b1_, const void *b2_, size_t len) HYDRO_WARN_UNUSED_RESULT;
 
-char *hydro_bin2hex(char *hex, size_t hex_maxlen, const uint8_t *bin, size_t bin_len);
+char *hydro_bin2hex(char *hex, size_t hex_maxlen, const uint8_t *bin, size_t bin_len)
+    HYDRO_CHECK_SIZE(hex, hex_maxlen);
 
 int   hydro_hex2bin(uint8_t     *bin,
                     size_t       bin_maxlen,
@@ -1076,6 +1110,7 @@ int   hydro_hex2bin(uint8_t     *bin,
                     size_t       hex_len,
                     const char  *ignore,
                     const char **hex_end_p)
+    HYDRO_CHECK_SIZE(bin, bin_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
 int   hydro_pad(unsigned char *buf,
