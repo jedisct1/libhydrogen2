@@ -42,6 +42,22 @@
 #define HYDRO_WARN_UNUSED_RESULT
 #endif
 
+/* This makes clang reject contexts that are too long, when it can see them. */
+#if !HYDRO_INTERNAL_STRICT_C99 && defined(__clang__) && !defined(__SAFE_C__)
+#define HYDRO_INTERNAL_REJECT_IF(COND, TEXT)             \
+    _Pragma("clang diagnostic push")                     \
+    _Pragma("clang diagnostic ignored \"-Wgcc-compat\"") \
+    __attribute__((diagnose_if(COND, TEXT, "error")))    \
+    _Pragma("clang diagnostic pop")
+
+#define HYDRO_CHECK_CTX                                                            \
+    HYDRO_INTERNAL_REJECT_IF(__builtin_object_size(ctx, 1) < HYDRO_CONTEXTBYTES || \
+                                 __builtin_strlen(ctx) > HYDRO_CONTEXTBYTES,       \
+                             "the context must have 8 characters")
+#else
+#define HYDRO_CHECK_CTX
+#endif
+
 #if defined(HYDRO_CUSTOM_RANDOM) && defined(HYDRO_NO_PLATFORM_TRNG)
 #error "HYDRO_CUSTOM_RANDOM and HYDRO_NO_PLATFORM_TRNG are mutually exclusive"
 #endif
@@ -192,25 +208,25 @@ typedef struct hydro_session_pair {
 } hydro_session_pair;
 
 void hydro_session_init_deterministic(hydro_session *session,
-                                      const char     ctx[HYDRO_CONTEXTBYTES]);
+                                      const char     ctx[HYDRO_CONTEXTBYTES]) HYDRO_CHECK_CTX;
 
 int  hydro_session_init_key(hydro_session *session,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_init(hydro_session *session,
                         uint8_t        header_out[HYDRO_SESSION_HEADERBYTES],
                         const char     ctx[HYDRO_CONTEXTBYTES],
                         const uint8_t  key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_open(hydro_session *session,
                         const uint8_t *header_in,
                         size_t         header_in_len,
                         const char     ctx[HYDRO_CONTEXTBYTES],
                         const uint8_t  key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_open_keyring(hydro_session *session,
                                 const uint8_t *header_in,
@@ -218,14 +234,14 @@ int  hydro_session_open_keyring(hydro_session *session,
                                 const char     ctx[HYDRO_CONTEXTBYTES],
                                 const uint8_t *keys,
                                 size_t         key_count)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_init_with_nonce(hydro_session *session,
                                    const char     ctx[HYDRO_CONTEXTBYTES],
                                    const uint8_t  key[HYDRO_KEYBYTES],
                                    const void    *nonce,
                                    size_t         nonce_len)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
 /* ------------------------------------------------------------------------ */
@@ -408,7 +424,7 @@ int hydro_secretbox_encrypt(uint8_t       *c,
                             uint64_t       msg_id,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_secretbox_decrypt(void          *m,
                             size_t         m_maxlen,
@@ -417,7 +433,7 @@ int hydro_secretbox_decrypt(void          *m,
                             uint64_t       msg_id,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_secretbox_decrypt_keyring(void          *m,
                                     size_t         m_maxlen,
@@ -427,7 +443,7 @@ int hydro_secretbox_decrypt_keyring(void          *m,
                                     const char     ctx[HYDRO_CONTEXTBYTES],
                                     const uint8_t *keys,
                                     size_t         key_count)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
 /* ------------------------------------------------------------------------ */
@@ -452,7 +468,7 @@ typedef struct hydro_hash_state {
 int hydro_hash_init(hydro_hash_state *state,
                     const char        ctx[HYDRO_CONTEXTBYTES],
                     const uint8_t     key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_hash_update(hydro_hash_state *state, const void *in, size_t in_len)
     HYDRO_WARN_UNUSED_RESULT;
@@ -466,7 +482,7 @@ int hydro_hash_hash(uint8_t       *out,
                     size_t         in_len,
                     const char     ctx[HYDRO_CONTEXTBYTES],
                     const uint8_t  key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
 /* ------------------------------------------------------------------------ */
@@ -475,14 +491,14 @@ int hydro_kdf_derive(uint8_t       subkey[HYDRO_KEYBYTES],
                      uint64_t      subkey_id,
                      const char    ctx[HYDRO_CONTEXTBYTES],
                      const uint8_t master_key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kdf_derive_bytes(uint8_t       *out,
                            size_t         out_len,
                            uint64_t       subkey_id,
                            const char     ctx[HYDRO_CONTEXTBYTES],
                            const uint8_t  master_key[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
 /* ------------------------------------------------------------------------ */
@@ -558,14 +574,14 @@ int hydro_kem_encaps(hydro_session *session,
                      uint8_t        packet[HYDRO_KEM_PACKETBYTES],
                      const char     ctx[HYDRO_CONTEXTBYTES],
                      const uint8_t  peer_pk[HYDRO_KX_PUBLICKEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kem_decaps(hydro_session          *session,
                      const uint8_t          *packet,
                      size_t                  packet_len,
                      const char              ctx[HYDRO_CONTEXTBYTES],
                      const hydro_kx_keypair *kp)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 #endif /* !HYDRO_NO_PQ */
 
 #ifndef HYDRO_NO_PQ
@@ -614,7 +630,7 @@ int hydro_kx_n_1(hydro_session *tx,
                  const char     ctx[HYDRO_CONTEXTBYTES],
                  const uint8_t  psk[HYDRO_KEYBYTES],
                  const uint8_t  peer_static_pk[HYDRO_KX_PUBLICKEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_n_2(hydro_session          *rx,
                  const uint8_t          *packet1,
@@ -622,7 +638,7 @@ int hydro_kx_n_2(hydro_session          *rx,
                  const char              ctx[HYDRO_CONTEXTBYTES],
                  const uint8_t           psk[HYDRO_KEYBYTES],
                  const hydro_kx_keypair *static_kp)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_n_2_keyring(hydro_session          *rx,
                          const uint8_t          *packet1,
@@ -631,7 +647,7 @@ int hydro_kx_n_2_keyring(hydro_session          *rx,
                          const uint8_t           psk[HYDRO_KEYBYTES],
                          const hydro_kx_keypair *static_kps,
                          size_t                  static_kp_count)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
 /* ------------------------------------------------------------------------ */
@@ -641,7 +657,7 @@ int hydro_kx_nk_1(hydro_kx_state *state,
                   const char      ctx[HYDRO_CONTEXTBYTES],
                   const uint8_t   psk[HYDRO_KEYBYTES],
                   const uint8_t   peer_static_pk[HYDRO_KX_PUBLICKEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_nk_2(hydro_session_pending  *pending,
                   uint8_t                 packet2[HYDRO_KX_NK_PACKET2BYTES],
@@ -650,7 +666,7 @@ int hydro_kx_nk_2(hydro_session_pending  *pending,
                   const char              ctx[HYDRO_CONTEXTBYTES],
                   const uint8_t           psk[HYDRO_KEYBYTES],
                   const hydro_kx_keypair *static_kp)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_nk_2_keyring(hydro_session_pending  *pending,
                           uint8_t                 packet2[HYDRO_KX_NK_PACKET2BYTES],
@@ -660,7 +676,7 @@ int hydro_kx_nk_2_keyring(hydro_session_pending  *pending,
                           const uint8_t           psk[HYDRO_KEYBYTES],
                           const hydro_kx_keypair *static_kps,
                           size_t                  static_kp_count)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_nk_3(hydro_kx_state     *state,
                   hydro_session_pair *pair,
@@ -675,7 +691,7 @@ int hydro_kx_kk_1(hydro_kx_state         *state,
                   const char              ctx[HYDRO_CONTEXTBYTES],
                   const uint8_t           peer_static_pk[HYDRO_KX_PUBLICKEYBYTES],
                   const hydro_kx_keypair *static_kp)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_kk_2(hydro_session_pending  *pending,
                   uint8_t                 packet2[HYDRO_KX_KK_PACKET2BYTES],
@@ -684,7 +700,7 @@ int hydro_kx_kk_2(hydro_session_pending  *pending,
                   const char              ctx[HYDRO_CONTEXTBYTES],
                   const uint8_t           peer_static_pk[HYDRO_KX_PUBLICKEYBYTES],
                   const hydro_kx_keypair *static_kp)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_kk_2_keyring(hydro_session_pending  *pending,
                           uint8_t                 packet2[HYDRO_KX_KK_PACKET2BYTES],
@@ -695,7 +711,7 @@ int hydro_kx_kk_2_keyring(hydro_session_pending  *pending,
                           size_t                  peer_pk_count,
                           const hydro_kx_keypair *static_kps,
                           size_t                  static_kp_count)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_kk_3(hydro_kx_state         *state,
                   hydro_session_pair     *pair,
@@ -710,7 +726,7 @@ int hydro_kx_xx_1(hydro_kx_state *state,
                   uint8_t         packet1[HYDRO_KX_XX_PACKET1BYTES],
                   const char      ctx[HYDRO_CONTEXTBYTES],
                   const uint8_t   psk[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_xx_2(hydro_kx_state         *state,
                   uint8_t                 packet2[HYDRO_KX_XX_PACKET2BYTES],
@@ -719,7 +735,7 @@ int hydro_kx_xx_2(hydro_kx_state         *state,
                   const char              ctx[HYDRO_CONTEXTBYTES],
                   const uint8_t           psk[HYDRO_KEYBYTES],
                   const hydro_kx_keypair *static_kp)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_xx_3a(hydro_kx_state *state,
                    uint8_t         peer_pk_out[HYDRO_KX_PUBLICKEYBYTES],
@@ -755,7 +771,7 @@ int hydro_kx_nn_1(hydro_kx_state *state,
                   uint8_t         packet1[HYDRO_KX_NN_PACKET1BYTES],
                   const char      ctx[HYDRO_CONTEXTBYTES],
                   const uint8_t   psk[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_nn_2(hydro_session_pending *pending,
                   uint8_t                packet2[HYDRO_KX_NN_PACKET2BYTES],
@@ -763,7 +779,7 @@ int hydro_kx_nn_2(hydro_session_pending *pending,
                   size_t                 packet1_len,
                   const char             ctx[HYDRO_CONTEXTBYTES],
                   const uint8_t          psk[HYDRO_KEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_nn_3(hydro_kx_state     *state,
                   hydro_session_pair *pair,
@@ -813,7 +829,7 @@ int  hydro_sign_create(uint8_t                      csig[HYDRO_SIGN_BYTES],
                        size_t                       mlen,
                        const char                   ctx[HYDRO_CONTEXTBYTES],
                        const hydro_sign_secret_key *sk)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_sign_verify(const uint8_t *csig,
                        size_t         csig_len,
@@ -821,7 +837,7 @@ int  hydro_sign_verify(const uint8_t *csig,
                        size_t         mlen,
                        const char     ctx[HYDRO_CONTEXTBYTES],
                        const uint8_t  pk[HYDRO_SIGN_PUBLICKEYBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_sign_verify_keyring(const uint8_t *csig,
                                size_t         csig_len,
@@ -830,13 +846,13 @@ int  hydro_sign_verify_keyring(const uint8_t *csig,
                                const char     ctx[HYDRO_CONTEXTBYTES],
                                const uint8_t *pks,
                                size_t         pk_count)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
 /* ------------------------------------------------------------------------ */
 
 int  hydro_sign_init(hydro_sign_state *state, const char ctx[HYDRO_CONTEXTBYTES])
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_sign_update(hydro_sign_state *state, const void *m, size_t mlen)
     HYDRO_WARN_UNUSED_RESULT;
@@ -892,7 +908,7 @@ int hydro_sign_create_expanded(uint8_t                       csig[HYDRO_SIGN_BYT
                                size_t                        mlen,
                                const char                    ctx[HYDRO_CONTEXTBYTES],
                                const hydro_sign_sk_expanded *exp_sk)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_sign_verify_expanded(const uint8_t                *csig,
                                size_t                        csig_len,
@@ -900,7 +916,7 @@ int hydro_sign_verify_expanded(const uint8_t                *csig,
                                size_t                        mlen,
                                const char                    ctx[HYDRO_CONTEXTBYTES],
                                const hydro_sign_pk_expanded *exp_pk)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 #endif /* !HYDRO_NO_UOV_EXPANDED */
 #endif /* !HYDRO_NO_PQ */
@@ -920,7 +936,7 @@ int hydro_pwhash_deterministic(uint8_t       derived_key[HYDRO_KEYBYTES],
                                const uint8_t master_key[HYDRO_KEYBYTES],
                                const uint8_t salt[HYDRO_PWHASH_SALTBYTES],
                                uint64_t      opslimit)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_deterministic_bytes(uint8_t       *out,
                                      size_t         out_len,
@@ -930,7 +946,7 @@ int hydro_pwhash_deterministic_bytes(uint8_t       *out,
                                      const uint8_t  master_key[HYDRO_KEYBYTES],
                                      const uint8_t  salt[HYDRO_PWHASH_SALTBYTES],
                                      uint64_t       opslimit)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
 /* ------------------------------------------------------------------------ */
@@ -942,7 +958,7 @@ int hydro_pwhash_create(uint8_t       stored[HYDRO_PWHASH_STOREDBYTES],
                         const char    ctx[HYDRO_CONTEXTBYTES],
                         const uint8_t master_key[HYDRO_KEYBYTES],
                         uint64_t      opslimit)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_verify(const uint8_t *stored,
                         size_t         stored_len,
@@ -969,7 +985,7 @@ int hydro_pwhash_derive_static_key(uint8_t        static_key[HYDRO_KEYBYTES],
                                    const char     ctx[HYDRO_CONTEXTBYTES],
                                    const uint8_t  master_key[HYDRO_KEYBYTES],
                                    uint64_t       opslimit_max)
-    HYDRO_WARN_UNUSED_RESULT;
+    HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_reencrypt(uint8_t       *stored,
                            size_t         stored_len,
