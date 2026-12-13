@@ -53,12 +53,17 @@
 #define HYDRO_CHECK_SIZE(P, N) \
     HYDRO_INTERNAL_REJECT_IF(__builtin_object_size(P, 1) < (N), "`" #P "` needs " #N " bytes")
 
+/* The same for lists, where P can be the first row of a table. */
+#define HYDRO_CHECK_LIST(P, N) \
+    HYDRO_INTERNAL_REJECT_IF(__builtin_object_size(P, 0) < (N), "`" #P "` needs " #N " bytes")
+
 #define HYDRO_CHECK_CTX                                                            \
     HYDRO_INTERNAL_REJECT_IF(__builtin_object_size(ctx, 1) < HYDRO_CONTEXTBYTES || \
                                  __builtin_strlen(ctx) > HYDRO_CONTEXTBYTES,       \
                              "the context must have 8 characters")
 #else
 #define HYDRO_CHECK_SIZE(P, N)
+#define HYDRO_CHECK_LIST(P, N)
 #define HYDRO_CHECK_CTX
 #endif
 
@@ -249,6 +254,7 @@ int  hydro_session_open_keyring(hydro_session *session,
                                 const char     ctx[HYDRO_CONTEXTBYTES],
                                 const uint8_t *keys,
                                 size_t         key_count)
+    HYDRO_CHECK_LIST(keys, key_count * HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int  hydro_session_init_with_nonce(hydro_session *session,
@@ -418,12 +424,14 @@ typedef struct hydro_replay_window {
 int hydro_replay_init(hydro_replay_window *win,
                       uint64_t            *bitmap,
                       size_t               word_count)
+    HYDRO_CHECK_LIST(bitmap, word_count * sizeof *bitmap)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_replay_init_floor(hydro_replay_window *win,
                             uint64_t            *bitmap,
                             size_t               word_count,
                             uint64_t             floor_msg_id)
+    HYDRO_CHECK_LIST(bitmap, word_count * sizeof *bitmap)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_replay_accept(hydro_replay_window *win,
@@ -479,6 +487,7 @@ int hydro_secretbox_decrypt_keyring(void          *m,
                                     const uint8_t *keys,
                                     size_t         key_count)
     HYDRO_CHECK_SIZE(m, m_maxlen)
+    HYDRO_CHECK_LIST(keys, key_count * HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -698,6 +707,7 @@ int hydro_kx_n_2_keyring(hydro_session          *rx,
                          const hydro_kx_keypair *static_kps,
                          size_t                  static_kp_count)
     HYDRO_CHECK_SIZE(psk, HYDRO_KEYBYTES)
+    HYDRO_CHECK_LIST(static_kps, static_kp_count * sizeof *static_kps)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -734,6 +744,7 @@ int hydro_kx_nk_2_keyring(hydro_session_pending  *pending,
                           size_t                  static_kp_count)
     HYDRO_CHECK_SIZE(packet2, HYDRO_KX_NK_PACKET2BYTES)
     HYDRO_CHECK_SIZE(psk, HYDRO_KEYBYTES)
+    HYDRO_CHECK_LIST(static_kps, static_kp_count * sizeof *static_kps)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_nk_3(hydro_kx_state     *state,
@@ -774,6 +785,8 @@ int hydro_kx_kk_2_keyring(hydro_session_pending  *pending,
                           const hydro_kx_keypair *static_kps,
                           size_t                  static_kp_count)
     HYDRO_CHECK_SIZE(packet2, HYDRO_KX_KK_PACKET2BYTES)
+    HYDRO_CHECK_LIST(peer_pks, peer_pk_count * HYDRO_KX_PUBLICKEYBYTES)
+    HYDRO_CHECK_LIST(static_kps, static_kp_count * sizeof *static_kps)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_kx_kk_3(hydro_kx_state         *state,
@@ -925,6 +938,7 @@ int  hydro_sign_verify_keyring(const uint8_t *csig,
                                const char     ctx[HYDRO_CONTEXTBYTES],
                                const uint8_t *pks,
                                size_t         pk_count)
+    HYDRO_CHECK_LIST(pks, pk_count * HYDRO_SIGN_PUBLICKEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
 
@@ -954,6 +968,7 @@ int  hydro_sign_final_verify_keyring(hydro_sign_state *state,
                                      size_t            csig_len,
                                      const uint8_t    *pks,
                                      size_t            pk_count)
+    HYDRO_CHECK_LIST(pks, pk_count * HYDRO_SIGN_PUBLICKEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 #ifndef HYDRO_NO_UOV_EXPANDED
@@ -1067,6 +1082,7 @@ int hydro_pwhash_verify_keyring(const uint8_t *stored,
                                 const uint8_t *master_keys,
                                 size_t         master_key_count,
                                 uint64_t       opslimit_max)
+    HYDRO_CHECK_LIST(master_keys, master_key_count * HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 int hydro_pwhash_derive_static_key(uint8_t        static_key[HYDRO_KEYBYTES],
@@ -1110,6 +1126,7 @@ int hydro_pwhash_inspect(hydro_pwhash_info *info,
                          const uint8_t     *master_keys,
                          size_t             master_key_count,
                          uint64_t           target_opslimit)
+    HYDRO_CHECK_LIST(master_keys, master_key_count * HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
 
