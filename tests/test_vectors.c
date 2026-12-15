@@ -13,6 +13,12 @@
 #include "hydrogen.h"
 #if HYDRO_SUITE_ID == 0x01
 #include "vectors/suite01.h"
+#elif HYDRO_SUITE_ID == 0x02
+#include "vectors/suite02.h"
+#elif HYDRO_SUITE_ID == 0x03
+#include "vectors/suite03.h"
+#else
+#include "vectors/suite04.h"
 #endif
 
 #define MAX_INPUTBYTES 73729
