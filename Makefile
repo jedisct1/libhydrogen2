@@ -3,6 +3,7 @@
 #   make            static library
 #   make check      tests that run on this computer
 #   make profiles   compiles the library with different options
+#   make tags       make check with the other tag lengths, in build/tagN
 #   make sanitize   make check, with ASan and UBSan
 #   make safe       the library compiled with safecc, and its tests
 #   make qemu       the tests on other CPUs (needs zig and qemu)
@@ -106,6 +107,12 @@ $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(B
 	@touch $@
 
 check: $(TESTS:%=%.ok) $(BUILD)/negative.ok
+
+TAGS = 24 16 8
+.PHONY: tags $(TAGS:%=tags-%)
+tags: $(TAGS:%=tags-%)
+$(TAGS:%=tags-%): tags-%:
+	$(MAKE) check BUILD=$(BUILD)/tag$* TAGBYTES=$*
 
 $(BUILD)/negative.ok: tests/negative_compile.sh $(LIBSRC)
 	CC="$(CC)" sh $<
