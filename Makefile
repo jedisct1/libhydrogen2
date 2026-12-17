@@ -1,6 +1,6 @@
 # hydrogen.c is the whole library: applications can just compile it with their own files.
 #
-#   make            static library
+#   make            static library and examples
 #   make check      tests that run on this computer
 #   make profiles   compiles the library with different options
 #   make tags       make check with the other tag lengths, in build/tagN
@@ -64,11 +64,14 @@ TARGET_m4   = --target=thumbv7em-none-eabi -mcpu=cortex-m4
 TARGET_m0   = --target=thumbv6m-none-eabi -mcpu=cortex-m0plus
 TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
+PROGRAMS = $(BUILD)/pair
+EXAMPLES = $(PROGRAMS)
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib check profiles sanitize safe qemu platforms cross ct ct-qemu clean FORCE
-all: lib
+.PHONY: all lib examples check profiles sanitize safe qemu platforms cross ct ct-qemu clean FORCE
+all: lib examples
 lib: $(BUILD)/libhydrogen.a
+examples: $(EXAMPLES)
 
 $(BUILD):
 	mkdir -p $@
@@ -83,6 +86,9 @@ $(BUILD)/hydrogen.o: $(LIBSRC) | $(BUILD)
 
 $(BUILD)/libhydrogen.a: $(BUILD)/hydrogen.o
 	$(AR) rcs $@ $<
+
+$(PROGRAMS): $(BUILD)/%: examples/%.c $(BUILD)/libhydrogen.a
+	$(CC) $(ALL) $< $(BUILD)/libhydrogen.a -lpthread -o $@
 
 $(BUILD)/test_vectors: tests/test_vectors.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 	$(CC) $(ALL) $(TESTDEFS) hydrogen.c $< -o $@
@@ -106,7 +112,7 @@ $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(B
 	$<
 	@touch $@
 
-check: $(TESTS:%=%.ok) $(BUILD)/negative.ok
+check: $(TESTS:%=%.ok) $(PROGRAMS:%=%.ok) $(BUILD)/negative.ok
 
 TAGS = 24 16 8
 .PHONY: tags $(TAGS:%=tags-%)
