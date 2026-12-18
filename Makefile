@@ -64,7 +64,7 @@ TARGET_m4   = --target=thumbv7em-none-eabi -mcpu=cortex-m4
 TARGET_m0   = --target=thumbv6m-none-eabi -mcpu=cortex-m0plus
 TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
-PROGRAMS = $(BUILD)/pair
+PROGRAMS = $(BUILD)/pair $(BUILD)/quic_key_update
 EXAMPLES = $(PROGRAMS)
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
