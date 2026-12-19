@@ -65,7 +65,7 @@ TARGET_m0   = --target=thumbv6m-none-eabi -mcpu=cortex-m0plus
 TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 PROGRAMS = $(BUILD)/pair $(BUILD)/quic_key_update
-EXAMPLES = $(PROGRAMS)
+EXAMPLES = $(PROGRAMS) $(BUILD)/account_store.o
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
 .PHONY: all lib examples check profiles sanitize safe qemu platforms cross ct ct-qemu clean FORCE
@@ -89,6 +89,9 @@ $(BUILD)/libhydrogen.a: $(BUILD)/hydrogen.o
 
 $(PROGRAMS): $(BUILD)/%: examples/%.c $(BUILD)/libhydrogen.a
 	$(CC) $(ALL) $< $(BUILD)/libhydrogen.a -lpthread -o $@
+
+$(BUILD)/%.o: examples/%.c hydrogen.h $(BUILD)/config
+	$(CC) $(ALL) -c $< -o $@
 
 $(BUILD)/test_vectors: tests/test_vectors.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 	$(CC) $(ALL) $(TESTDEFS) hydrogen.c $< -o $@
