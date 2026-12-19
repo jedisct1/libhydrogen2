@@ -65,7 +65,7 @@ TARGET_m0   = --target=thumbv6m-none-eabi -mcpu=cortex-m0plus
 TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 PROGRAMS = $(BUILD)/pair $(BUILD)/quic_key_update
-EXAMPLES = $(PROGRAMS) $(BUILD)/account_store.o
+EXAMPLES = $(PROGRAMS) $(BUILD)/account_store.o $(BUILD)/lora_static_psk.o
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
 .PHONY: all lib examples check profiles sanitize safe qemu platforms cross ct ct-qemu clean FORCE
@@ -89,6 +89,9 @@ $(BUILD)/libhydrogen.a: $(BUILD)/hydrogen.o
 
 $(PROGRAMS): $(BUILD)/%: examples/%.c $(BUILD)/libhydrogen.a
 	$(CC) $(ALL) $< $(BUILD)/libhydrogen.a -lpthread -o $@
+
+$(BUILD)/lora_static_psk.o: examples/lora_static_psk.c hydrogen.h $(BUILD)/config
+	$(CC) $(ALL) -DHYDRO_NO_PQ -c $< -o $@
 
 $(BUILD)/%.o: examples/%.c hydrogen.h $(BUILD)/config
 	$(CC) $(ALL) -c $< -o $@
@@ -183,9 +186,12 @@ profiles: $(PROFILES:%=$(BUILD)/profile-%.o)
 $(BUILD)/profile-%.o: $(LIBSRC) | $(BUILD)
 	$(CC) $(ALL) $(DEFS_$*) -c hydrogen.c -o $@
 
-cross: $(BUILD)/hydrogen.m4.o $(BUILD)/hydrogen.m0.o $(BUILD)/hydrogen.rv32.o
+cross: $(BUILD)/hydrogen.m4.o $(BUILD)/hydrogen.m0.o $(BUILD)/hydrogen.rv32.o \
+       $(BUILD)/lora_static_psk.m4.o
 $(BUILD)/hydrogen.%.o: $(LIBSRC) | $(BUILD)
 	$(BAREMETAL) $(TARGET_$*) -c hydrogen.c -o $@
+$(BUILD)/lora_static_psk.m4.o: examples/lora_static_psk.c hydrogen.h $(BUILD)/config
+	$(BAREMETAL) $(TARGET_m4) -DHYDRO_NO_PQ -c $< -o $@
 
 clean:
 	rm -rf $(BUILD)
