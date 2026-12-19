@@ -114,8 +114,8 @@ $(BUILD)/test_api_strictmem: APIDEFS = $(APIHOOKS) -DHYDRO_STRICT_C99 -DHYDRO_NO
 $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 	$(CC) $(ALL) $(APIDEFS) hydrogen.c $< -lpthread -o $@
 
-# These examples need a database, that their tests simulate.
-SIMULATED = $(BUILD)/test_account_store
+# These examples need a database or a radio, that their tests simulate.
+SIMULATED = $(BUILD)/test_account_store $(BUILD)/test_lora_static_psk
 $(SIMULATED): $(BUILD)/test_%: tests/test_%.c examples/%.c tests/check.h $(BUILD)/libhydrogen.a
 	$(CC) $(ALL) $< $(BUILD)/libhydrogen.a -lpthread -o $@
 
