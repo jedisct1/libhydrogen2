@@ -92,6 +92,8 @@ xtensa='--target=xtensa -fsyntax-only -Wno-unused-command-line-argument'
 # At -O0, clang runs out of registers for this one.
 avr='--target=avr'
 
+accepts Zephyr "$m4" zephyr -std=c17 -D__ZEPHYR__=1
+
 riot='-std=c11 -DRIOT_VERSION="2026.10"'
 accepts RIOT "$m4" riot $riot -DMODULE_PERIPH_HWRNG=1
 rejects 'RIOT without periph_hwrng' HYDRO_CUSTOM_RANDOM "$m4" riot $riot
