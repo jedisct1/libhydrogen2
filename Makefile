@@ -65,7 +65,7 @@ TARGET_m0   = --target=thumbv6m-none-eabi -mcpu=cortex-m0plus
 TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 PROGRAMS = $(BUILD)/pair $(BUILD)/quic_key_update
-EXAMPLES = $(PROGRAMS) $(BUILD)/account_store.o $(BUILD)/lora_static_psk.o
+EXAMPLES = $(PROGRAMS) $(BUILD)/account_store.o $(BUILD)/udp_tunnel.o $(BUILD)/lora_static_psk.o
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
 .PHONY: all lib examples check profiles sanitize safe qemu platforms cross ct ct-qemu clean FORCE
