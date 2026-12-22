@@ -284,6 +284,7 @@ test_signatures(void)
     check(hydro_sign_verify(csig, sizeof csig, "message", 7, CTX, kp.pk));
 }
 
+/* wasmcop calls this directly. */
 void
 run(void)
 {

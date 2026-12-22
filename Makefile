@@ -14,6 +14,7 @@
 # These look for branches and memory accesses that depend on secrets:
 #
 #   make ct         on this computer (needs valgrind)
+#   make ct-wasm    in WebAssembly (needs zig and wasmcop)
 #   make ct-qemu    on other CPUs, branches only (needs zig and qemu)
 #
 # TAGBYTES=24, 16 or 8 builds and tests everything with that tag length instead of 32.
@@ -25,6 +26,7 @@ endif
 CLANG   ?= clang
 SAFECC  ?= safecc
 ZIG     ?= zig
+WASMCOP ?= wasmcop
 OPT     ?= -O2
 BUILD   ?= build
 TAGBYTES ?= 32
@@ -69,7 +71,7 @@ PROGRAMS = $(BUILD)/pair $(BUILD)/quic_key_update
 EXAMPLES = $(PROGRAMS) $(BUILD)/account_store.o $(BUILD)/udp_tunnel.o $(BUILD)/lora_static_psk.o
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib examples check profiles sanitize safe wasm qemu platforms cross ct ct-qemu clean FORCE
+.PHONY: all lib examples check profiles sanitize safe wasm qemu platforms cross ct ct-wasm ct-qemu clean FORCE
 all: lib examples
 lib: $(BUILD)/libhydrogen.a
 examples: $(EXAMPLES)
@@ -78,7 +80,7 @@ $(BUILD):
 	mkdir -p $@
 
 # This file only changes with the tools and their options, and then everything has to be built and tested again.
-CONFIG = $(CC) $(CFLAGS) $(PPFLAGS), $(ZIG), $(SAFECC)
+CONFIG = $(CC) $(CFLAGS) $(PPFLAGS), $(ZIG), $(SAFECC), $(WASMCOP)
 $(BUILD)/config: FORCE | $(BUILD)
 	@echo '$(CONFIG)' | cmp -s - $@ || echo '$(CONFIG)' > $@
 
@@ -169,6 +171,14 @@ ct: $(CTRUNS)
 
 WASMCC = $(ZIG) cc -target wasm32-freestanding -O2 -std=gnu99 -Wno-unused-function $(PPFLAGS) \
          -Wl,--no-entry -Wl,--export=run
+MINILIBC = tests/wasm/minilibc
+CTWASMRUNS = $(BUILD)/ct-scalar.ok $(BUILD)/ct-simd.ok
+$(BUILD)/ct-simd.ok: WASMCC += -msimd128
+$(CTWASMRUNS): $(BUILD)/ct-%.ok: tests/test_ct.c $(LIBSRC) $(wildcard $(MINILIBC)/*/*) | $(BUILD)
+	$(WASMCC) -fhosted -g -isystem $(MINILIBC)/include $< $(MINILIBC)/src/libc.c -o $(BUILD)/ct-$*.wasm
+	$(WASMCOP) check $(BUILD)/ct-$*.wasm --iterations 1 --call 'run()'
+	@touch $@
+ct-wasm: $(CTWASMRUNS)
 
 CTCPUS = riscv32 riscv64 powerpc cortex-m0
 $(CTCPUS:%=$(BUILD)/branches-%.ok): $(BUILD)/branches-%.ok: tests/branches.sh tests/test_branches.c $(LIBSRC) | $(BUILD)
