@@ -6,6 +6,7 @@
 #   make tags       make check with the other tag lengths, in build/tagN
 #   make sanitize   make check, with ASan and UBSan
 #   make safe       the library compiled with safecc, and its tests
+#   make wasm       WebAssembly (needs zig and wasmtime)
 #   make qemu       the tests on other CPUs (needs zig and qemu)
 #   make platforms  entropy sources, with mock SDKs
 #   make cross      microcontrollers, without a C library (needs clang)
@@ -68,7 +69,7 @@ PROGRAMS = $(BUILD)/pair $(BUILD)/quic_key_update
 EXAMPLES = $(PROGRAMS) $(BUILD)/account_store.o $(BUILD)/udp_tunnel.o $(BUILD)/lora_static_psk.o
 TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
 
-.PHONY: all lib examples check profiles sanitize safe qemu platforms cross ct ct-qemu clean FORCE
+.PHONY: all lib examples check profiles sanitize safe wasm qemu platforms cross ct ct-qemu clean FORCE
 all: lib examples
 lib: $(BUILD)/libhydrogen.a
 examples: $(EXAMPLES)
@@ -166,11 +167,22 @@ $(CTRUNS): $(BUILD)/ct-%.ok: $(CTLEVELS:%=$(BUILD)/test_ct-%)
 	@touch $@
 ct: $(CTRUNS)
 
+WASMCC = $(ZIG) cc -target wasm32-freestanding -O2 -std=gnu99 -Wno-unused-function $(PPFLAGS) \
+         -Wl,--no-entry -Wl,--export=run
+
 CTCPUS = riscv32 riscv64 powerpc cortex-m0
 $(CTCPUS:%=$(BUILD)/branches-%.ok): $(BUILD)/branches-%.ok: tests/branches.sh tests/test_branches.c $(LIBSRC) | $(BUILD)
 	ZIG="$(ZIG)" sh $< $* $(BUILD)
 	@touch $@
 ct-qemu: $(CTCPUS:%=$(BUILD)/branches-%.ok)
+
+# WebAssembly has to compute the same things as this computer, with and without SIMD.
+WASMDEFS = -DHYDRO_PLATFORM_EXTENSIONS -DHYDRO_CUSTOM_ABORT
+wasm: tests/test_wasm.c tests/wasm.sh $(LIBSRC) | $(BUILD)
+	$(CC) $(CFLAGS) $(PPFLAGS) -std=gnu99 -Wno-unused-function $< -o $(BUILD)/test_wasm
+	$(WASMCC) $(WASMDEFS) $< -o $(BUILD)/scalar.wasm
+	$(WASMCC) $(WASMDEFS) -msimd128 $< -o $(BUILD)/simd.wasm
+	sh tests/wasm.sh $(BUILD)
 
 CPUS = aarch64 aarch64-sha3 arm x86 mips s390x
 QEMURUNS = $(foreach test,vectors api pq,$(CPUS:%=$(BUILD)/qemu-$(test)-%.ok))
