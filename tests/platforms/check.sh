@@ -4,7 +4,7 @@
 #
 # The SDKs are not needed: the directories next to this script have the few declarations that the library uses.
 # clang compiles for the CPU of the platform, and other compilers only check the code, for the CPU of the host.
-# Windows, macOS and the BSDs need zig.
+# Windows, macOS, the BSDs and WebAssembly need zig.
 
 cd "$(dirname "$0")/../.." || exit 1
 
@@ -144,8 +144,15 @@ if command -v "$ZIG" >/dev/null; then
     WINEDEBUG=-all
     export WINEDEBUG
     runs Windows "$ZIG cc -target x86_64-windows-gnu" wine
+
+    wasm="$ZIG cc -target wasm32-freestanding -fhosted -isystem tests/wasm/minilibc/include"
+    hosted WebAssembly "$wasm"
+    # The lock needs pthread.h, and wasm-minilibc doesn't have it.
+    ! $wasm $TAG -D_REENTRANT -c hydrogen.c -o "$tmp/hydrogen.o" >"$tmp/log" 2>&1 && grep -q "'pthread.h' file not found" "$tmp/log"
+    result 'WebAssembly with threads has a lock' $?
+    runs WebAssembly "$wasm tests/wasm/wasi.c tests/wasm/minilibc/src/libc.c" wasmtime
 else
-    echo "skipped Windows, macOS, the BSDs and Linux: no zig"
+    echo "skipped Windows, macOS, the BSDs, Linux and WebAssembly: no zig"
 fi
 
 exit $failed
