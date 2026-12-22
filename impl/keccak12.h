@@ -18,6 +18,10 @@
 #    include <arm_neon.h>
 #    include "keccak12/neon.h"
 #    define HYDRO_INTERNAL_MAX_WAYS 2
+#elif HYDRO_INTERNAL_GNUC && defined(__wasm_simd128__)
+#    include <wasm_simd128.h>
+#    include "keccak12/wasm_simd128.h"
+#    define HYDRO_INTERNAL_MAX_WAYS 2
 #else
 #    define HYDRO_INTERNAL_MAX_WAYS 1
 #endif

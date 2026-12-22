@@ -1,5 +1,5 @@
 /*
- * Two states at once, with sse2.h or neon.h.
+ * Two states at once, with sse2.h, neon.h or wasm_simd128.h.
  * These files also have to define:
  *
  *   SET1(a), SET(a, b)     both lanes set to a, lanes set to a and b
