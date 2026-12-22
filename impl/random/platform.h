@@ -26,6 +26,11 @@
 #    define HYDRO_INTERNAL_POSIX       1
 #    define HYDRO_INTERNAL_RNG_BACKEND "unix.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_posix.h"
+#elif defined(__wasm__)
+#    define HYDRO_INTERNAL_RNG_BACKEND "wasm.h"
+#    ifdef _REENTRANT
+#        define HYDRO_INTERNAL_RNG_MUTEX "mutex_posix.h"
+#    endif
 #elif defined(__CHERIOT__)
 #    define HYDRO_INTERNAL_RNG_BACKEND "cheriot.h"
 #    define HYDRO_INTERNAL_RNG_MUTEX   "mutex_cheriot.h"
