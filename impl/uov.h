@@ -55,7 +55,11 @@ HYDRO_INTERNAL_STATIC_ASSERT(uov_vectors,
 HYDRO_INTERNAL_STATIC_ASSERT(uov_p2_start,
                              HYDRO_INTERNAL_UOV_P1BYTES % HYDRO_INTERNAL_BLOCKBYTES == 0);
 
-#include "uov_hash.h"
+#ifdef HYDRO_TEST_STD_PRIMITIVES
+#    include "../tests/std_uov.h"
+#else
+#    include "uov_hash.h"
+#endif
 
 #ifdef HYDRO_TEST_HOOKS
 #    define HYDRO_INTERNAL_UOV_FAULT_O 1

@@ -27,7 +27,11 @@ HYDRO_INTERNAL_STATIC_ASSERT(mlkem_ctbytes,
                                  HYDRO_INTERNAL_MLKEM_K * HYDRO_INTERNAL_MLKEM_UBYTES +
                                      HYDRO_INTERNAL_MLKEM_VBYTES);
 
-#include "mlkem768_hash.h"
+#ifdef HYDRO_TEST_STD_PRIMITIVES
+#    include "../tests/std_mlkem.h"
+#else
+#    include "mlkem768_hash.h"
+#endif
 
 /* x / 2^16. The result is below 2q if x < q * 2^16. */
 static inline uint32_t
