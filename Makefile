@@ -69,9 +69,11 @@ TARGET_rv32 = --target=riscv32-none-elf -march=rv32imac
 
 PROGRAMS = $(BUILD)/pair $(BUILD)/quic_key_update
 EXAMPLES = $(PROGRAMS) $(BUILD)/account_store.o $(BUILD)/udp_tunnel.o $(BUILD)/lora_static_psk.o
-TESTS    = $(BUILD)/test_vectors $(APICONFIGS:%=$(BUILD)/test_api_%)
+TESTS    = $(BUILD)/test_vectors $(BUILD)/test_std $(BUILD)/test_internal \
+           $(BUILD)/test_pq $(APICONFIGS:%=$(BUILD)/test_api_%) $(SIMULATED)
 
-.PHONY: all lib examples check profiles sanitize safe wasm qemu platforms cross ct ct-wasm ct-qemu clean FORCE
+.PHONY: all lib examples check profiles sanitize safe wasm qemu platforms cross \
+        ct ct-wasm ct-qemu clean FORCE
 all: lib examples
 lib: $(BUILD)/libhydrogen.a
 examples: $(EXAMPLES)
@@ -116,6 +118,11 @@ $(BUILD)/test_api_strictmem: APIDEFS = $(APIHOOKS) -DHYDRO_STRICT_C99 -DHYDRO_NO
                                        -DHYDRO_CUSTOM_MEMORY
 $(APICONFIGS:%=$(BUILD)/test_api_%): tests/test_api.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 	$(CC) $(ALL) $(APIDEFS) hydrogen.c $< -lpthread -o $@
+
+# These include hydrogen.c, because they need internal functions.
+INTERNAL = $(BUILD)/test_pq $(BUILD)/test_std $(BUILD)/test_internal
+$(INTERNAL): $(BUILD)/%: tests/%.c $(LIBSRC) $(TESTHDR) | $(BUILD)
+	$(CC) $(ALL) -Wno-unused-function $< -o $@
 
 # These examples need a database, a radio or a network, that their tests simulate.
 SIMULATED = $(BUILD)/test_account_store $(BUILD)/test_lora_static_psk $(BUILD)/test_udp_tunnel
@@ -195,7 +202,7 @@ wasm: tests/test_wasm.c tests/wasm.sh $(LIBSRC) | $(BUILD)
 	sh tests/wasm.sh $(BUILD)
 
 CPUS = aarch64 aarch64-sha3 arm x86 mips s390x
-QEMURUNS = $(foreach test,vectors api pq,$(CPUS:%=$(BUILD)/qemu-$(test)-%.ok))
+QEMURUNS = $(foreach test,vectors api pq std,$(CPUS:%=$(BUILD)/qemu-$(test)-%.ok))
 $(QEMURUNS): $(BUILD)/qemu-%.ok: tests/qemu.sh $(wildcard tests/*.c) $(LIBSRC) $(TESTHDR) | $(BUILD)
 	ZIG="$(ZIG)" sh $< $* $(BUILD)
 	@touch $@
