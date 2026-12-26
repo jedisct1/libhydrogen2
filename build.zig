@@ -1,5 +1,19 @@
 const std = @import("std");
 
+// Options are named after the C macros: `zig build -DHYDRO_NO_PQ` works like `cc -DHYDRO_NO_PQ`.
+const switches = [_][2][]const u8{
+    .{ "HYDRO_NO_PQ", "Only the symmetric functions, for small microcontrollers" },
+    .{ "HYDRO_NO_UOV_EXPANDED", "Leave out expanded signing keys" },
+    .{ "HYDRO_STRICT_C99", "Plain C99, with only the four freestanding headers" },
+    .{ "HYDRO_PLATFORM_EXTENSIONS", "Use the entropy source and SIMD of the platform without a C library" },
+    .{ "HYDRO_NO_PLATFORM_TRNG", "The application injects the entropy" },
+    .{ "HYDRO_CUSTOM_RANDOM", "The application provides hydro_random_custom_fill()" },
+    .{ "HYDRO_CUSTOM_RANDOM_LOCK", "The application provides hydro_random_custom_lock() and _unlock()" },
+    .{ "HYDRO_CUSTOM_ABORT", "The application provides hydro_custom_abort()" },
+    .{ "HYDRO_CUSTOM_MEMORY", "The application provides hydro_custom_memcpy(), _memmove() and _memset()" },
+    .{ "HYDRO_DEBUG_MISUSE", "The application provides hydro_debug_misuse()" },
+};
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -26,7 +40,14 @@ pub fn build(b: *std.Build) void {
 
     // The installed header defines the options, so programs see the same sizes and functions as the library.
     lib.root_module.addCMacro("HYDRO_TAGBYTES", tagbytes);
-    const config = b.fmt("#define HYDRO_TAGBYTES {s}\n", .{tagbytes});
+    var config = b.fmt("#define HYDRO_TAGBYTES {s}\n", .{tagbytes});
+    for (switches) |s| {
+        const name, const description = s;
+        if (b.option(bool, name, description) orelse false) {
+            lib.root_module.addCMacro(name, "1");
+            config = b.fmt("{s}#define {s} 1\n", .{ config, name });
+        }
+    }
     const header = b.addWriteFiles().add("hydrogen.h", b.fmt("#ifndef HYDROGEN_H\n{s}#endif\n\n{s}", .{ config, @embedFile("hydrogen.h") }));
     lib.installHeader(header, "hydrogen.h");
     b.installArtifact(lib);
