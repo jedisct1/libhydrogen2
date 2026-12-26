@@ -14,6 +14,8 @@ const switches = [_][2][]const u8{
     .{ "HYDRO_DEBUG_MISUSE", "The application provides hydro_debug_misuse()" },
 };
 
+const warnings = [_][]const u8{ "-std=c99", "-Wall", "-Wextra", "-pedantic", "-Werror" };
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
@@ -51,4 +53,21 @@ pub fn build(b: *std.Build) void {
     const header = b.addWriteFiles().add("hydrogen.h", b.fmt("#ifndef HYDROGEN_H\n{s}#endif\n\n{s}", .{ config, @embedFile("hydrogen.h") }));
     lib.installHeader(header, "hydrogen.h");
     b.installArtifact(lib);
+
+    const examples_step = b.step("examples", "Build the example programs");
+    if (!libc or target.result.os.tag == .windows) {
+        const fail = b.addFail("The examples need a POSIX system");
+        examples_step.dependOn(&fail.step);
+        return;
+    }
+
+    for ([_][]const u8{ "pair", "quic_key_update" }) |name| {
+        const exe = b.addExecutable(.{
+            .name = name,
+            .root_module = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true }),
+        });
+        exe.root_module.addCSourceFile(.{ .file = b.path(b.fmt("examples/{s}.c", .{name})), .flags = &warnings });
+        exe.root_module.linkLibrary(lib);
+        examples_step.dependOn(&b.addInstallArtifact(exe, .{}).step);
+    }
 }
