@@ -353,12 +353,23 @@ void     hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Sessions: encrypting with a shared key
+ * @{ */
 
 #define HYDRO_SESSION_NONCEBYTES    24
 #define HYDRO_SESSION_HEADERBYTES   (HYDRO_HEADERBYTES + HYDRO_SESSION_NONCEBYTES + \
-                                     HYDRO_TAGBYTES)
+                                     HYDRO_TAGBYTES) /**< What hydro_session_init() writes: 61 bytes by default */
 #define HYDRO_SESSION_BINDINGBYTES  32
 
+/**
+ * A session, that goes one way: what one side encrypts, the other side decrypts.
+ *
+ * For both directions, split it with hydro_session_split().
+ * hydro_session_init_deterministic() makes one without a key, for hashing.
+ * The fields are private, and it usually takes 416 bytes.
+ * There is no pointer in it, so it can be moved by copying it and wiping the original right away.
+ * For a second copy, use hydro_session_clone().
+ */
 typedef struct hydro_session {
     uint64_t st[25];
     uint64_t squeezer[25];
@@ -369,21 +380,52 @@ typedef struct hydro_session {
     uint8_t  reserved[5];
 } hydro_session;
 
+/**
+ * The two directions of a conversation, from hydro_session_split(), a handshake, or hydro_session_admit().
+ *
+ * Send with `tx`, and receive with `rx`. It usually takes 864 bytes.
+ * With several sessions on the same socket, send the first 8 bytes of `binding` with every encrypted message, as a session ID.
+ * If every byte counts, 4 bytes are enough.
+ * If another session already has this ID, even a pending or an old one, wipe the new session.
+ * In a handshake, a server that finds the ID doesn't reply, and a client that finds it starts a new handshake, if it still needs one.
+ * Check and reserve the ID in the same operation: the server before it sends its last handshake packet, and the client before its first message.
+ */
 typedef struct hydro_session_pair {
     hydro_session tx;
     hydro_session rx;
-    uint8_t       binding[HYDRO_SESSION_BINDINGBYTES];
+    uint8_t       binding[HYDRO_SESSION_BINDINGBYTES]; /**< Identifies the session: the same on both sides, and not a secret */
 } hydro_session_pair;
 
+/**
+ * Starts a session without a key, for hashing.
+ *
+ * hydro_session_absorb(), hydro_session_squeeze() and hydro_session_ratchet() work with it, but it can't encrypt, decrypt or be split.
+ * Anyone can compute what it gives from the context and the absorbed data.
+ */
 void hydro_session_init_deterministic(hydro_session *session,
                                       const char     ctx[HYDRO_CONTEXTBYTES]) HYDRO_CHECK_CTX;
 
+/**
+ * Starts a session from a key that is used only once, like a random key for each file.
+ *
+ * There is no nonce: the same key and context always give the same session, so every session needs a new key.
+ * To use a key several times, see hydro_session_init().
+ *
+ * @return -1 if `key` is from another suite.
+ */
 int  hydro_session_init_key(hydro_session *session,
                             const char     ctx[HYDRO_CONTEXTBYTES],
                             const uint8_t  key[HYDRO_KEYBYTES])
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Starts a session with a random nonce, so a key can start any number of them.
+ *
+ * Send `header_out` before the first message: the other side passes it to hydro_session_open().
+ *
+ * @return -1 if `key` is from another suite.
+ */
 int  hydro_session_init(hydro_session *session,
                         uint8_t        header_out[HYDRO_SESSION_HEADERBYTES],
                         const char     ctx[HYDRO_CONTEXTBYTES],
@@ -392,6 +434,15 @@ int  hydro_session_init(hydro_session *session,
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Starts the other side of a session from the header of hydro_session_init().
+ *
+ * This checks that the header was made with the same context and key, but it can be an old one.
+ * So a header alone must not replace a session in use, or reset a replay window: that needs another way to know that it's new.
+ * `header_in_len` must be HYDRO_SESSION_HEADERBYTES.
+ *
+ * @return -1 if the header isn't authentic, or is for another key.
+ */
 int  hydro_session_open(hydro_session *session,
                         const uint8_t *header_in,
                         size_t         header_in_len,
@@ -400,6 +451,11 @@ int  hydro_session_open(hydro_session *session,
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_session_open(), with several keys.
+ *
+ * @return -1 if no key opens the header.
+ */
 int  hydro_session_open_keyring(hydro_session *session,
                                 const uint8_t *header_in,
                                 size_t         header_in_len,
@@ -409,6 +465,14 @@ int  hydro_session_open_keyring(hydro_session *session,
     HYDRO_CHECK_LIST(keys, key_count * HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Starts a session with a nonce that the application manages, like a boot counter that is saved before it's used.
+ *
+ * Both sides pass the same nonce, and the same key, context and nonce always give the same session, so never use a nonce twice with a key.
+ * `nonce` can have any length.
+ *
+ * @return -1 if `key` is from another suite.
+ */
 int  hydro_session_init_with_nonce(hydro_session *session,
                                    const char     ctx[HYDRO_CONTEXTBYTES],
                                    const uint8_t  key[HYDRO_KEYBYTES],
@@ -416,6 +480,8 @@ int  hydro_session_init_with_nonce(hydro_session *session,
                                    size_t         nonce_len)
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
