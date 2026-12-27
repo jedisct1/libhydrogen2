@@ -248,7 +248,17 @@ void  hydro_debug_misuse(hydro_misuse code);
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Tag length and suite
+ * @{ */
 
+/**
+ * The length of every tag: 32 bytes by default, or 8, 16 or 24 with -DHYDRO_TAGBYTES=n.
+ *
+ * Each length is a different suite, and builds with different lengths can't read each other's keys, signatures or messages.
+ * HYDRO_SUITE_ID is the first byte of the keys and headers of the suite.
+ * Shorter tags are for radio links where every byte counts, and they protect less.
+ * Build the program and the library with the same value: if they differ, a program that calls hydro_init() doesn't link.
+ */
 #if !defined(HYDRO_TAGBYTES) || (HYDRO_TAGBYTES) == 32
 #undef HYDRO_TAGBYTES
 #define HYDRO_TAGBYTES              32
@@ -273,31 +283,73 @@ void  hydro_debug_misuse(hydro_misuse code);
 #error "HYDRO_TAGBYTES must be 8, 16, 24 or 32"
 #endif
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Contexts, keys and key headers
+ * @{ */
 
+/**
+ * The length of a context.
+ *
+ * Contexts are not strings: the library always reads 8 characters.
+ * Declare them like this. Shorter names are filled with zeros, and compilers complain if a name doesn't fit:
+ *
+ *     static const char CONTEXT[HYDRO_CONTEXTBYTES + 1] = "my_app";
+ */
 #define HYDRO_CONTEXTBYTES          8
 
-#define HYDRO_HEADERBYTES           5
-#define HYDRO_KEYBYTES              (HYDRO_HEADERBYTES + 32)
-#define HYDRO_KEY_ID_ANONYMOUS      0U
+#define HYDRO_HEADERBYTES           5 /**< The suite ID, then a 4-byte key ID */
+#define HYDRO_KEYBYTES              (HYDRO_HEADERBYTES + 32) /**< A symmetric key: 37 bytes */
+#define HYDRO_KEY_ID_ANONYMOUS      0U /**< A key ID that doesn't say which key it is, so packets can't be linked by it */
 
+/**
+ * Makes a key for every function that takes a `key`, a `psk` or a `master_key`.
+ *
+ * Its key ID is random, and never 0.
+ */
 void     hydro_keygen(uint8_t key[HYDRO_KEYBYTES])
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES);
 
+/**
+ * Like hydro_keygen(), but the same `seed` always gives the same key.
+ *
+ * `seed` must be random and secret.
+ */
 void     hydro_keygen_deterministic(uint8_t       key[HYDRO_KEYBYTES],
                                     const uint8_t seed[HYDRO_SEEDBYTES])
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_SIZE(seed, HYDRO_SEEDBYTES);
 
+/**
+ * Reads the suite ID in the header of a key, or of something that starts with one, like the first packet of a handshake.
+ *
+ * @return The suite ID. Keys and packets of this build have HYDRO_SUITE_ID.
+ */
 uint8_t  hydro_header_suite_id(const uint8_t hdr[HYDRO_HEADERBYTES])
     HYDRO_CHECK_SIZE(hdr, HYDRO_HEADERBYTES);
 
+/**
+ * Reads the key ID in a header.
+ *
+ * A server with several keys can use it to find the one that a packet needs.
+ *
+ * @return The key ID.
+ */
 uint32_t hydro_header_key_id(const uint8_t hdr[HYDRO_HEADERBYTES])
     HYDRO_CHECK_SIZE(hdr, HYDRO_HEADERBYTES);
 
+/**
+ * Changes the key ID in a header.
+ *
+ * Do it before a key is used or shared: the key ID is part of everything the key makes, and the other side needs the same one.
+ * For key pairs, use hydro_kx_set_key_id() or hydro_sign_set_key_id(), which change both keys.
+ */
 void     hydro_header_set_key_id(uint8_t hdr[HYDRO_HEADERBYTES], uint32_t key_id)
     HYDRO_CHECK_SIZE(hdr, HYDRO_HEADERBYTES);
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
