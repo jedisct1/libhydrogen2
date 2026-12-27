@@ -690,34 +690,89 @@ int hydro_session_decrypt_detached_at(const hydro_session *session,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Absorbing data and squeezing bytes
+ * @{ */
 
+/**
+ * Mixes `data` into the session: everything that comes after depends on it.
+ *
+ * Both sides have to absorb the same data at the same point.
+ */
 void hydro_session_absorb(hydro_session *session,
                           const void    *data,
                           size_t         data_len);
 
+/**
+ * Fills `out` with bytes that depend on everything before.
+ *
+ * Use it for a value to bind the session to something else, or for a hash with hydro_session_init_deterministic().
+ * Each call continues where the previous one stopped, until the session changes, like after an ordered message, hydro_session_absorb() or hydro_session_ratchet().
+ * Don't publish what it gives after a message: someone who later gets a copy of the session could use it to decrypt older messages.
+ *
+ * @return -1 only for a mistake in the call.
+ */
 int  hydro_session_squeeze(hydro_session *session,
                            uint8_t       *out,
                            size_t         out_len) HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Ratchet, split, copy and wipe
+ * @{ */
 
+/**
+ * Protects the messages before it from someone who later gets a copy of the session.
+ *
+ * Messages sent or received in order change the session, so someone who later gets a copy of it can only decrypt the last of them.
+ * This protects that last one too.
+ * The `*_at()` functions don't change the session: until this is called, a copy decrypts all their messages.
+ * The other side must do the same after the same message.
+ * With `*_at()`, messages can arrive late: examples/quic_key_update.c shows what to do.
+ */
 void hydro_session_ratchet(hydro_session *session);
 
+/**
+ * The two sides of hydro_session_split() and hydro_session_split_pending(): one uses HYDRO_ROLE_INITIATOR, and the other one HYDRO_ROLE_RESPONDER.
+ */
 typedef enum hydro_role {
     HYDRO_ROLE_INITIATOR = 0,
     HYDRO_ROLE_RESPONDER = 1
 } hydro_role;
 
+/**
+ * Makes a session for each direction from `session`, and wipes it.
+ *
+ * Both sides call it at the same point, with different roles.
+ * `session` can be `&pair->tx` or `&pair->rx`.
+ *
+ * @return -1 only for a mistake in the call, like a session without a key.
+ */
 int  hydro_session_split(hydro_session      *session,
                          hydro_session_pair *pair,
                          hydro_role          role) HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Copies a session, for example to ratchet a private copy, or to give one to other threads.
+ *
+ * Two copies must never both send ordered messages, since they would encrypt with the same state.
+ */
 void hydro_session_clone(hydro_session *dst, const hydro_session *src);
 
+/**
+ * Erases a session when it's not needed any more.
+ *
+ * Wiping it twice is fine.
+ */
 void hydro_session_wipe(hydro_session *session);
 
+/**
+ * Erases a pair when it's not needed any more.
+ */
 void hydro_session_pair_wipe(hydro_session_pair *pair);
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
