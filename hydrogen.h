@@ -485,7 +485,22 @@ int  hydro_session_init_with_nonce(hydro_session *session,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Ordered messages
+ * @{ */
 
+/**
+ * Encrypts `m` into `c`, as the next message of the session.
+ *
+ * Messages have to be received in order, and each of them also authenticates the previous ones.
+ * That's not enough to notice that the end of a file is missing: use hydro_session_encrypt_final() for the last message.
+ * For large data, use messages of 64 KiB: larger ones make little difference, and smaller ones can be slower.
+ * `c` gets the encrypted message, then its tag: HYDRO_TAGBYTES more bytes than `m`, and `c_maxlen` is the size of `c`.
+ * `ad` is optional data that is authenticated with the message, but not encrypted or sent: the receiver must pass the same.
+ * An empty message only authenticates `ad`.
+ * `c` can be `m`.
+ *
+ * @return -1 only for a mistake in the call, like a `c_maxlen` that is too small.
+ */
 int hydro_session_encrypt(hydro_session *session,
                           uint8_t       *c,
                           size_t         c_maxlen,
@@ -497,6 +512,17 @@ int hydro_session_encrypt(hydro_session *session,
     HYDRO_CHECK_SIZE(c, mlen + HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Decrypts the next message of the session from `c` into `m`.
+ *
+ * The message has `clen` - HYDRO_TAGBYTES bytes, and `m_maxlen` is the size of `m`.
+ * If `m` is too small, or if `c` is too short, nothing is written.
+ * If the message isn't authentic, `m` gets zeros instead of it, and the rest of the buffer doesn't change.
+ * In both cases, the session doesn't change, so the right message can still be decrypted.
+ * `m` can be `c`, but then a message that isn't authentic is lost.
+ *
+ * @return -1 if the message isn't authentic, or doesn't fit in `m`.
+ */
 int hydro_session_decrypt(hydro_session *session,
                           void          *m,
                           size_t         m_maxlen,
@@ -507,6 +533,11 @@ int hydro_session_decrypt(hydro_session *session,
     HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_session_encrypt(), with the tag in its own buffer: `buf` is encrypted in place.
+ *
+ * @return -1 only for a mistake in the call.
+ */
 int hydro_session_encrypt_detached(hydro_session *session,
                                    void          *buf,
                                    size_t         buf_len,
@@ -516,6 +547,13 @@ int hydro_session_encrypt_detached(hydro_session *session,
     HYDRO_CHECK_SIZE(tag, HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_session_decrypt(), with the tag in its own buffer: `buf` is decrypted in place.
+ *
+ * If the message isn't authentic, `buf` gets zeros, and the session doesn't change.
+ *
+ * @return -1 if the message isn't authentic.
+ */
 int hydro_session_decrypt_detached(hydro_session *session,
                                    void          *buf,
                                    size_t         buf_len,
@@ -525,9 +563,20 @@ int hydro_session_decrypt_detached(hydro_session *session,
     HYDRO_CHECK_SIZE(tag, HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name The last message of a stream
+ * @{ */
 
+/**
+ * Like hydro_session_encrypt(), for the last message, which can be empty.
+ *
+ * On success, the session is wiped, and only hydro_session_decrypt_final() accepts the message.
+ *
+ * @return -1 only for a mistake in the call, and then the session doesn't change.
+ */
 int hydro_session_encrypt_final(hydro_session *session,
                                 uint8_t       *c,
                                 size_t         c_maxlen,
@@ -539,6 +588,14 @@ int hydro_session_encrypt_final(hydro_session *session,
     HYDRO_CHECK_SIZE(c, mlen + HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_session_decrypt(), for the last message.
+ *
+ * Accept a file only if this succeeds: it rejects ordinary messages, and hydro_session_decrypt() rejects the last one.
+ * On success, the session is wiped. On error, it doesn't change.
+ *
+ * @return -1 if the message isn't authentic, isn't the last one, or doesn't fit in `m`.
+ */
 int hydro_session_decrypt_final(hydro_session *session,
                                 void          *m,
                                 size_t         m_maxlen,
@@ -549,9 +606,23 @@ int hydro_session_decrypt_final(hydro_session *session,
     HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Messages in any order
+ * @{ */
 
+/**
+ * Encrypts `m` into `c`, as message number `msg_id`, without changing the session.
+ *
+ * Every message needs a different `msg_id`, even across copies of the session.
+ * `msg_id` isn't in `c`: the application sends it with the message.
+ * Threads can share the session, but not while something changes it, like hydro_session_ratchet().
+ * The rest is like hydro_session_encrypt().
+ *
+ * @return -1 only for a mistake in the call.
+ */
 int hydro_session_encrypt_at(const hydro_session *session,
                              uint8_t             *c,
                              size_t               c_maxlen,
@@ -564,6 +635,14 @@ int hydro_session_encrypt_at(const hydro_session *session,
     HYDRO_CHECK_SIZE(c, mlen + HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Decrypts message number `msg_id` from `c` into `m`, without changing the session.
+ *
+ * A message can be decrypted several times: use hydro_replay_accept() or hydro_session_decrypt_at_window() to prevent that.
+ * The rest is like hydro_session_decrypt().
+ *
+ * @return -1 if the message isn't authentic, or doesn't fit in `m`.
+ */
 int hydro_session_decrypt_at(const hydro_session *session,
                              void                *m,
                              size_t               m_maxlen,
@@ -575,6 +654,11 @@ int hydro_session_decrypt_at(const hydro_session *session,
     HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_session_encrypt_at(), with the tag in its own buffer: `buf` is encrypted in place.
+ *
+ * @return -1 only for a mistake in the call.
+ */
 int hydro_session_encrypt_detached_at(const hydro_session *session,
                                       void                *buf,
                                       size_t               buf_len,
@@ -585,6 +669,13 @@ int hydro_session_encrypt_detached_at(const hydro_session *session,
     HYDRO_CHECK_SIZE(tag, HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_session_decrypt_at(), with the tag in its own buffer: `buf` is decrypted in place.
+ *
+ * If the message isn't authentic, `buf` gets zeros.
+ *
+ * @return -1 if the message isn't authentic.
+ */
 int hydro_session_decrypt_detached_at(const hydro_session *session,
                                       void                *buf,
                                       size_t               buf_len,
@@ -594,6 +685,8 @@ int hydro_session_decrypt_detached_at(const hydro_session *session,
                                       size_t               adlen)
     HYDRO_CHECK_SIZE(tag, HYDRO_TAGBYTES)
     HYDRO_WARN_UNUSED_RESULT;
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
