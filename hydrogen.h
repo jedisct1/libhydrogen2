@@ -1,8 +1,50 @@
 #ifndef HYDROGEN_H
 #define HYDROGEN_H
 
+/**
+ * @file hydrogen.h
+ * The API of libhydrogen v2: sessions, secret boxes, hashing, key derivation, key exchange, signatures and password hashing.
+ *
+ * These rules apply to every function, and the comments below don't repeat them.
+ *
+ * Functions that return an int return 0 on success and -1 on failure, unless their comment says otherwise.
+ * After -1, don't use the outputs: what a function was setting up, like a new session, is wiped.
+ * What it only updates, like the session of a decryption, is left as it was, unless its comment says otherwise.
+ *
+ * A mistake in a call, like a NULL pointer where there can't be one, an output length that is too short, or a wiped session, makes a function that returns an int return -1 without changing anything.
+ * Functions that can't return -1 stop the program instead, with abort() or hydro_custom_abort().
+ * With -DHYDRO_DEBUG_MISUSE, hydro_debug_misuse() is called first for these mistakes.
+ * Every function that needs random numbers also stops the program if the generator can't get a seed: call hydro_init() at startup.
+ *
+ * Structures that hold a state are set up by their init function.
+ * Until then, zero them with `= { 0 }`, so that a call on them fails cleanly.
+ * Arrays in the declarations, like `uint8_t key[HYDRO_KEYBYTES]`, must have at least that size, and clang checks it when it can.
+ * A pointer can be NULL if its length is 0, except `c`, received data, `hex` in hydro_bin2hex(), and `buf` in hydro_pad() and hydro_unpad().
+ * Other pointers can only be NULL where the comment says so.
+ * Buffers must not overlap, unless the comment says that one can be the other.
+ *
+ * Symmetric keys, like `key`, `psk` and `master_key`, have HYDRO_KEYBYTES bytes: a 5-byte header, with the suite ID and a key ID, then 32 secret bytes.
+ * The header is part of the key.
+ * Public and secret keys, signatures, boxes, password records, session headers and the first packet of a handshake start with a header too.
+ * Functions whose name ends with `_keyring` take several keys, one after the other in a single array, and try those whose header matches, in order, until one works.
+ * Their `*_count` is a number of keys, at least 1, and not a number of bytes.
+ *
+ * `ctx` is not a string, but always HYDRO_CONTEXTBYTES (8) characters.
+ * It says what the data is for, so both sides need the same one, and the same key gives unrelated results with another one.
+ *
+ * Received data, like packets, headers, signatures and stored records, comes with its length.
+ * Pass the length that the network or the storage reported, not the size that the data should have: a wrong length is rejected before anything changes.
+ * Fixed-size inputs, like a detached tag or a public key, have no length: if they were received, check their length before the call.
+ *
+ * Calls can run at the same time in different threads, as long as none of them writes to something that another one uses.
+ * The random number generator has a lock, but some builds have none, like strict C99 builds and some microcontrollers: there, hydro_init() and every function that uses the generator, like hydro_random_buf(), hydro_random_inject_entropy() or hydro_keygen(), must run in a single thread, unless the application provides a lock.
+ * No function can be called from a signal handler.
+ */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Build configuration
+ * @{ */
 
 /* The Safe C annotations are in the library, not here: this is plain C for every compiler. */
 #ifdef __SAFE_C__
@@ -103,6 +145,8 @@
     (defined(HYDRO_MEMCPY) || defined(HYDRO_MEMMOVE) || defined(HYDRO_MEMSET))
 #error "HYDRO_CUSTOM_MEMORY and HYDRO_MEMCPY/MEMMOVE/MEMSET are mutually exclusive"
 #endif
+
+/** @} */
 
 #ifdef __cplusplus
 extern "C" {
