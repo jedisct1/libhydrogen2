@@ -154,41 +154,97 @@ extern "C" {
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Functions that the application provides
+ * Each of them only with the option above it.
+ * Most can be macros instead: HYDRO_ABORT(), HYDRO_RANDOM_LOCK() and HYDRO_RANDOM_UNLOCK(), HYDRO_MEMCPY(), HYDRO_MEMMOVE() and HYDRO_MEMSET().
+ * They run on the thread that called the library, so they must be thread-safe if several threads use it.
+ * @{ */
 
-#define HYDRO_SEEDBYTES 32
+#define HYDRO_SEEDBYTES 32 /**< Size of the seeds of key generation and of the random number generator */
 
 #ifdef HYDRO_CUSTOM_ABORT
+
+/**
+ * Stops the program, and must never return.
+ *
+ * It's called after a mistake that a function can't report with -1, and when the random number generator can't get a seed outside hydro_init().
+ * Builds without a C library need it, or HYDRO_ABORT().
+ */
 void  hydro_custom_abort(void);
 #endif
 
 #ifdef HYDRO_CUSTOM_RANDOM
+
+/**
+ * Fills `seed` with 32 bytes from a good entropy source.
+ *
+ * It's called when the random number generator needs a seed, like in hydro_init() and hydro_random_reseed().
+ *
+ * @return 0 on success, and anything else on failure.
+ */
 int   hydro_random_custom_fill(uint8_t seed[HYDRO_SEEDBYTES])
     HYDRO_CHECK_SIZE(seed, HYDRO_SEEDBYTES);
 #endif
 
 #ifdef HYDRO_CUSTOM_RANDOM_LOCK
+
+/**
+ * Locks the random number generator, instead of the lock of the platform, or where there is none.
+ *
+ * On POSIX systems, thread cancellation must stay disabled while the lock is held.
+ * For interrupt handlers that need random numbers, the lock must mask their interrupts, and also work across cores, and hydro_init() must succeed before they are enabled.
+ */
 void  hydro_random_custom_lock(void);
 
+/**
+ * Unlocks what hydro_random_custom_lock() locked.
+ */
 void  hydro_random_custom_unlock(void);
 #endif
 
 #ifdef HYDRO_CUSTOM_MEMORY
+
+/**
+ * Used instead of memcpy(), and must do the same.
+ *
+ * The three memory hooks replace the functions of the C library, or the byte loops of strict C99 builds.
+ * Compilers can still call memcpy() and memset() for structure copies and loops, so these have to exist anyway.
+ */
 void *hydro_custom_memcpy(void *dst, const void *src, size_t n);
 
+/**
+ * Used instead of memmove(), and must do the same.
+ */
 void *hydro_custom_memmove(void *dst, const void *src, size_t n);
 
+/**
+ * Used instead of memset(), and must do the same.
+ */
 void *hydro_custom_memset(void *dst, int c, size_t n);
 #endif
 
 #ifdef HYDRO_DEBUG_MISUSE
+
+/**
+ * The kinds of mistakes that hydro_debug_misuse() reports.
+ */
 typedef enum hydro_misuse {
-    HYDRO_MISUSE_BAD_ARGUMENT = 1,
-    HYDRO_MISUSE_BAD_LENGTH   = 2,
-    HYDRO_MISUSE_BAD_STATE    = 3
+    HYDRO_MISUSE_BAD_ARGUMENT = 1, /**< NULL pointer, invalid role, zero count or limit */
+    HYDRO_MISUSE_BAD_LENGTH   = 2, /**< Invalid output length, buffer too small, or length too large */
+    HYDRO_MISUSE_BAD_STATE    = 3  /**< Not initialized, no key, already used, or wrong step of a handshake */
 } hydro_misuse;
 
+/**
+ * Called when the program makes a mistake, so it can stop the program.
+ *
+ * If it returns, the function fails or aborts.
+ * The size and the content of what was received or stored are never a reason for a call, and this includes messages that don't fit in the output buffer.
+ * It must not use the library.
+ */
 void  hydro_debug_misuse(hydro_misuse code);
 #endif
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
