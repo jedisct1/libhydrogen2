@@ -1130,31 +1130,72 @@ void hydro_session_pending_wipe(hydro_session_pending *pending);
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Key exchange keys
+ * Builds with -DHYDRO_NO_PQ leave them out, with the key exchange and the signatures.
+ * @{ */
 
 #ifndef HYDRO_NO_PQ
-#define HYDRO_KX_PUBLICKEYBYTES (HYDRO_HEADERBYTES + 1184)
-#define HYDRO_KX_SECRETKEYBYTES (HYDRO_HEADERBYTES + 64)
+#define HYDRO_KX_PUBLICKEYBYTES (HYDRO_HEADERBYTES + 1184) /**< 1,189 bytes */
+#define HYDRO_KX_SECRETKEYBYTES (HYDRO_HEADERBYTES + 64)   /**<    69 bytes */
 
+/**
+ * A secret key for key exchange.
+ *
+ * It's a structure, so that compilers complain about a signing key, or plain bytes, where one is expected.
+ * To save it, copy the HYDRO_KX_SECRETKEYBYTES bytes of `bytes`, not the whole structure.
+ */
 typedef struct hydro_kx_secret_key {
-    uint8_t bytes[HYDRO_KX_SECRETKEYBYTES];
+    uint8_t bytes[HYDRO_KX_SECRETKEYBYTES]; /**< The header, then 64 secret bytes */
 } hydro_kx_secret_key;
 
+/**
+ * A key pair for key exchange.
+ *
+ * To save it, copy `pk` and `sk.bytes`, not the whole structure.
+ * To check a pair that comes from somewhere else, rebuild it from `sk` with hydro_kx_sk_to_keypair(), and compare the public keys.
+ */
 typedef struct hydro_kx_keypair {
-    uint8_t             pk[HYDRO_KX_PUBLICKEYBYTES];
+    uint8_t             pk[HYDRO_KX_PUBLICKEYBYTES]; /**< The header, then an ML-KEM-768 public key */
     hydro_kx_secret_key sk;
 } hydro_kx_keypair;
 
+/**
+ * Changes the key ID of both keys, before the public key is shared.
+ *
+ * hydro_kx_kk_2_keyring() needs a different key ID for each client, and not 0: random ones can be the same in large fleets, so set them with this.
+ */
 void hydro_kx_set_key_id(hydro_kx_keypair *kp, uint32_t key_id);
 
+/**
+ * Checks that `pk` is a well-formed public key of this suite, without drawing random numbers.
+ *
+ * Use it to check a key before you enroll it.
+ *
+ * @return -1 if `pk` isn't a valid public key, or if `pk_len` isn't HYDRO_KX_PUBLICKEYBYTES.
+ */
 int  hydro_kx_pk_validate(const uint8_t *pk, size_t pk_len) HYDRO_WARN_UNUSED_RESULT;
 #endif /* !HYDRO_NO_PQ */
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name One-way key exchange (KEM)
+ * @{ */
 
 #ifndef HYDRO_NO_PQ
-#define HYDRO_KEM_PACKETBYTES (HYDRO_HEADERBYTES + 1088)
+#define HYDRO_KEM_PACKETBYTES (HYDRO_HEADERBYTES + 1088) /**< 1,093 bytes */
 
+/**
+ * Starts a session with the owner of `peer_pk`, and writes the packet that hydro_kem_decaps() opens.
+ *
+ * Both sides get the same session, which goes one way, like any session.
+ * Nothing is authenticated: the sender can be anyone, the packet can be a copy, and a packet that was changed can still give 0, with a session that decrypts nothing.
+ * Old messages can be decrypted if the secret key leaks.
+ * For more, use a handshake, or sign `ctx`, `peer_pk` and the packet together, and check that signature before calling hydro_kem_decaps().
+ *
+ * @return -1 if `peer_pk` isn't a valid public key of this suite.
+ */
 int hydro_kem_encaps(hydro_session *session,
                      uint8_t        packet[HYDRO_KEM_PACKETBYTES],
                      const char     ctx[HYDRO_CONTEXTBYTES],
@@ -1163,6 +1204,14 @@ int hydro_kem_encaps(hydro_session *session,
     HYDRO_CHECK_SIZE(peer_pk, HYDRO_KX_PUBLICKEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Opens a packet of hydro_kem_encaps() with the key pair `kp`, and starts the same session.
+ *
+ * A `packet_len` other than HYDRO_KEM_PACKETBYTES is rejected.
+ *
+ * @warning 0 doesn't mean that the packet is authentic: see hydro_kem_encaps().
+ * @return -1 if `kp` isn't a valid key pair, or the header of the packet isn't the one of `kp`.
+ */
 int hydro_kem_decaps(hydro_session          *session,
                      const uint8_t          *packet,
                      size_t                  packet_len,
@@ -1170,6 +1219,8 @@ int hydro_kem_decaps(hydro_session          *session,
                      const hydro_kx_keypair *kp)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 #endif /* !HYDRO_NO_PQ */
+
+/** @} */
 
 #ifndef HYDRO_NO_PQ
 
