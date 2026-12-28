@@ -855,10 +855,20 @@ int hydro_session_decrypt_at_window(const hydro_session *session,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Secret boxes: messages encrypted on their own
+ * @{ */
 
 #define HYDRO_SECRETBOX_HEADERBYTES (HYDRO_HEADERBYTES + HYDRO_SESSION_NONCEBYTES + \
-                                     HYDRO_TAGBYTES)
+                                     HYDRO_TAGBYTES) /**< Added to every box: 61 bytes by default */
 
+/**
+ * Encrypts `m` into a box in `c`, with a random nonce, so a key can make any number of boxes.
+ *
+ * `c` gets HYDRO_SECRETBOX_HEADERBYTES more bytes than `m`, and it can be `m` if `c_maxlen` has room for them.
+ * `msg_id` isn't in the box, and the same one is needed to decrypt it, so it can tie a box to something, like the record it's stored in.
+ *
+ * @return -1 only for a mistake in the call, like a `c_maxlen` that is too small, or a key from another suite.
+ */
 int hydro_secretbox_encrypt(uint8_t       *c,
                             size_t         c_maxlen,
                             const void    *m,
@@ -871,6 +881,17 @@ int hydro_secretbox_encrypt(uint8_t       *c,
     HYDRO_CHECK_SIZE(c, mlen + HYDRO_SECRETBOX_HEADERBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Decrypts a box from `c` into `m`.
+ *
+ * The message has `clen` - HYDRO_SECRETBOX_HEADERBYTES bytes.
+ * If it needs a fixed size, like a key, check that too.
+ * `m` can be `c`, to decrypt in place.
+ * If `m` is too small, or if `c` is too short, nothing is written.
+ * If the box isn't authentic, `m` gets zeros instead of the message, and the rest of the buffer doesn't change.
+ *
+ * @return -1 if the box isn't authentic, is for another key, or doesn't fit in `m`.
+ */
 int hydro_secretbox_decrypt(void          *m,
                             size_t         m_maxlen,
                             const uint8_t *c,
@@ -882,6 +903,11 @@ int hydro_secretbox_decrypt(void          *m,
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_secretbox_decrypt(), with several keys.
+ *
+ * @return -1 if no key opens the box, or if it doesn't fit in `m`.
+ */
 int hydro_secretbox_decrypt_keyring(void          *m,
                                     size_t         m_maxlen,
                                     const uint8_t *c,
@@ -893,6 +919,8 @@ int hydro_secretbox_decrypt_keyring(void          *m,
     HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_CHECK_LIST(keys, key_count * HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
