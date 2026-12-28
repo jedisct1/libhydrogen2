@@ -1226,6 +1226,12 @@ int hydro_kem_decaps(hydro_session          *session,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Handshakes
+ * The client calls the steps _1, _3 and _5, and the server the steps _2 and _4.
+ * Each step but the last one writes a packet for the other side, which passes it to its next step.
+ * `ctx`, and the `psk` if there is one, must be the same on both sides, and a `psk` is a key from hydro_keygen().
+ * Packets of more than 1,280 bytes may have to be sent in pieces over UDP.
+ * @{ */
 
 #define HYDRO_KX_N_PACKET1BYTES  (1093 + HYDRO_TAGBYTES)
 
@@ -1243,6 +1249,15 @@ int hydro_kem_decaps(hydro_session          *session,
 #define HYDRO_KX_NN_PACKET1BYTES (1189 + HYDRO_TAGBYTES)
 #define HYDRO_KX_NN_PACKET2BYTES (1088 + HYDRO_TAGBYTES)
 
+/**
+ * What a side keeps between the steps of a handshake.
+ *
+ * The first step of a side sets it up, and the step that ends the handshake wipes it.
+ * It's for a single handshake, it must not be copied, and it usually takes 520 bytes. The fields are private.
+ * Until a reply is accepted, the client sends the same packet 1 again, without calling the first step again, and when its deadline passes, it wipes `state` with hydro_kx_state_wipe().
+ * A packet with the wrong length changes nothing, and can be dropped.
+ * For the other errors, each step says what happens to `state`.
+ */
 typedef struct hydro_kx_state {
     hydro_session       hs;
     hydro_kx_secret_key eph_sk;
@@ -1250,20 +1265,56 @@ typedef struct hydro_kx_state {
     uint8_t             step;
 } hydro_kx_state;
 
+/**
+ * Makes a key pair for key exchange.
+ *
+ * Its key ID is random, and never 0.
+ */
 void hydro_kx_keygen(hydro_kx_keypair *static_kp);
 
+/**
+ * Like hydro_kx_keygen(), but the same `seed` always gives the same key pair.
+ *
+ * `seed` must be random and secret.
+ */
 void hydro_kx_keygen_deterministic(hydro_kx_keypair *static_kp,
                                    const uint8_t     seed[HYDRO_SEEDBYTES])
     HYDRO_CHECK_SIZE(seed, HYDRO_SEEDBYTES);
 
+/**
+ * Rebuilds a key pair from a saved secret key.
+ *
+ * `sk` can be `&kp->sk`.
+ * It only checks the header, and can't tell a key exchange key from other bytes, so save secret keys of different kinds apart.
+ * If the key is rejected, `*kp` is wiped, even if `sk` was in it.
+ *
+ * @return -1 if `sk` is from another suite.
+ */
 int  hydro_kx_sk_to_keypair(hydro_kx_keypair          *kp,
                             const hydro_kx_secret_key *sk) HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Erases the state of a handshake that won't finish, like after its deadline, or when the key of the other side isn't accepted.
+ */
 void hydro_kx_state_wipe(hydro_kx_state *state);
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Handshake N: one packet, to a known receiver
+ * @{ */
 
+/**
+ * Writes the only packet of N, and starts a session to send messages to the owner of `peer_static_pk`.
+ *
+ * The receiver gets a session to receive them with hydro_kx_n_2().
+ * Anyone can send a copy of the packet later, and without a `psk`, the sender can be anyone.
+ * Old messages can be decrypted if the secret key of the receiver leaks, and the `psk` if there is one.
+ * `psk` may be NULL.
+ *
+ * @return -1 if `peer_static_pk` or `psk` isn't a valid key of this suite.
+ */
 int hydro_kx_n_1(hydro_session *tx,
                  uint8_t        packet1[HYDRO_KX_N_PACKET1BYTES],
                  const char     ctx[HYDRO_CONTEXTBYTES],
@@ -1274,6 +1325,13 @@ int hydro_kx_n_1(hydro_session *tx,
     HYDRO_CHECK_SIZE(peer_static_pk, HYDRO_KX_PUBLICKEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Reads the packet of hydro_kx_n_1(), and starts a session to receive messages from its sender.
+ *
+ * `psk` may be NULL, and must be the one of the sender.
+ *
+ * @return -1 if the packet isn't valid or isn't for `static_kp`, or if `psk` is from another suite.
+ */
 int hydro_kx_n_2(hydro_session          *rx,
                  const uint8_t          *packet1,
                  size_t                  packet1_len,
@@ -1283,6 +1341,11 @@ int hydro_kx_n_2(hydro_session          *rx,
     HYDRO_CHECK_SIZE(psk, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_kx_n_2(), with several key pairs.
+ *
+ * @return -1 if the packet isn't valid for any key pair.
+ */
 int hydro_kx_n_2_keyring(hydro_session          *rx,
                          const uint8_t          *packet1,
                          size_t                  packet1_len,
@@ -1294,9 +1357,22 @@ int hydro_kx_n_2_keyring(hydro_session          *rx,
     HYDRO_CHECK_LIST(static_kps, static_kp_count * sizeof *static_kps)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Handshake NK: to a server whose key is known
+ * @{ */
 
+/**
+ * Writes the first packet of NK, for a server whose public key is known.
+ *
+ * Without a `psk`, the client can be anyone.
+ * The first packet can be a copy, so the server only gets a session when hydro_session_admit() or hydro_session_admit_at() accepts a message.
+ * `psk` may be NULL.
+ *
+ * @return -1 if `peer_static_pk` or `psk` isn't a valid key of this suite.
+ */
 int hydro_kx_nk_1(hydro_kx_state *state,
                   uint8_t         packet1[HYDRO_KX_NK_PACKET1BYTES],
                   const char      ctx[HYDRO_CONTEXTBYTES],
@@ -1307,6 +1383,13 @@ int hydro_kx_nk_1(hydro_kx_state *state,
     HYDRO_CHECK_SIZE(peer_static_pk, HYDRO_KX_PUBLICKEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Reads packet 1, and writes packet 2 and a pending session for the server.
+ *
+ * `psk` may be NULL, and must be the one of the client.
+ *
+ * @return -1 if packet 1 isn't valid (drop it, and keep listening), or if `psk` or `static_kp` isn't valid.
+ */
 int hydro_kx_nk_2(hydro_session_pending  *pending,
                   uint8_t                 packet2[HYDRO_KX_NK_PACKET2BYTES],
                   const uint8_t          *packet1,
@@ -1318,6 +1401,11 @@ int hydro_kx_nk_2(hydro_session_pending  *pending,
     HYDRO_CHECK_SIZE(psk, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_kx_nk_2(), with several key pairs.
+ *
+ * @return -1 if packet 1 isn't valid for any key pair.
+ */
 int hydro_kx_nk_2_keyring(hydro_session_pending  *pending,
                           uint8_t                 packet2[HYDRO_KX_NK_PACKET2BYTES],
                           const uint8_t          *packet1,
@@ -1331,14 +1419,34 @@ int hydro_kx_nk_2_keyring(hydro_session_pending  *pending,
     HYDRO_CHECK_LIST(static_kps, static_kp_count * sizeof *static_kps)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Reads packet 2, and gives the client its pair.
+ *
+ * On 0, send a first message on `pair->tx` at once, even an empty one: the server waits for it.
+ * On -1, `state` doesn't change, so you can wait for another packet.
+ *
+ * @return -1 if packet 2 isn't valid.
+ */
 int hydro_kx_nk_3(hydro_kx_state     *state,
                   hydro_session_pair *pair,
                   const uint8_t      *packet2,
                   size_t              packet2_len) HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Handshake KK: both sides know each other's key
+ * @{ */
 
+/**
+ * Writes the first packet of KK, when both sides know each other's public key.
+ *
+ * The server is only sure about the client when hydro_session_admit() or hydro_session_admit_at() accepts a message.
+ * The client passes the same `static_kp` to both of its steps.
+ *
+ * @return -1 if `peer_static_pk` or `static_kp` isn't valid.
+ */
 int hydro_kx_kk_1(hydro_kx_state         *state,
                   uint8_t                 packet1[HYDRO_KX_KK_PACKET1BYTES],
                   const char              ctx[HYDRO_CONTEXTBYTES],
@@ -1348,6 +1456,11 @@ int hydro_kx_kk_1(hydro_kx_state         *state,
     HYDRO_CHECK_SIZE(peer_static_pk, HYDRO_KX_PUBLICKEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Reads packet 1 from the client whose public key is `peer_static_pk`, and writes packet 2 and a pending session.
+ *
+ * @return -1 if packet 1 isn't valid or has the key ID of another client (drop it, and keep listening), or if `peer_static_pk` or `static_kp` isn't valid.
+ */
 int hydro_kx_kk_2(hydro_session_pending  *pending,
                   uint8_t                 packet2[HYDRO_KX_KK_PACKET2BYTES],
                   const uint8_t          *packet1,
@@ -1359,6 +1472,14 @@ int hydro_kx_kk_2(hydro_session_pending  *pending,
     HYDRO_CHECK_SIZE(peer_static_pk, HYDRO_KX_PUBLICKEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_kx_kk_2(), for a server that knows several clients, and with several key pairs.
+ *
+ * `peer_pks` has the keys of the known clients. Their key IDs must be unique, and not 0.
+ * If the client is not one of them, this still returns 0 and makes a reply, but nothing will be admitted after that.
+ *
+ * @return -1 if packet 1 isn't valid for any key pair.
+ */
 int hydro_kx_kk_2_keyring(hydro_session_pending  *pending,
                           uint8_t                 packet2[HYDRO_KX_KK_PACKET2BYTES],
                           const uint8_t          *packet1,
@@ -1373,11 +1494,21 @@ int hydro_kx_kk_2_keyring(hydro_session_pending  *pending,
     HYDRO_CHECK_LIST(static_kps, static_kp_count * sizeof *static_kps)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Reads packet 2, and gives the client its pair.
+ *
+ * On 0, send a first message on `pair->tx` at once, even an empty one: the server waits for it.
+ * On -1, `state` doesn't change, so you can wait for another packet.
+ *
+ * @return -1 if packet 2 isn't valid, or `static_kp` isn't valid.
+ */
 int hydro_kx_kk_3(hydro_kx_state         *state,
                   hydro_session_pair     *pair,
                   const uint8_t          *packet2,
                   size_t                  packet2_len,
                   const hydro_kx_keypair *static_kp) HYDRO_WARN_UNUSED_RESULT;
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
