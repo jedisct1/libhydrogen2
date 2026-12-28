@@ -924,10 +924,19 @@ int hydro_secretbox_decrypt_keyring(void          *m,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Hashing
+ * A hash can have any length from HYDRO_HASH_BYTES_MIN bytes, and a shorter hash is the start of a longer one: use another context if they must be unrelated.
+ * @{ */
 
-#define HYDRO_HASH_BYTES     32
-#define HYDRO_HASH_BYTES_MIN 16
+#define HYDRO_HASH_BYTES     32 /**< The length to use without a key, so that nobody can find two inputs with the same hash */
+#define HYDRO_HASH_BYTES_MIN 16 /**< The shortest hash */
 
+/**
+ * The state of a hash computed in several steps.
+ *
+ * The fields are private, and it usually takes 736 bytes.
+ * It can be copied to hash several inputs that start the same way: finish each copy, or erase it with hydro_memzero().
+ */
 typedef struct hydro_hash_state {
     uint64_t root_st[25];
     uint64_t start_cv[9];
@@ -942,18 +951,45 @@ typedef struct hydro_hash_state {
     uint8_t  reserved[2];
 } hydro_hash_state;
 
+/**
+ * Starts a hash computed in several steps.
+ *
+ * `key` is NULL for a plain hash, or a key from hydro_keygen() for a MAC, that only those who have the key can compute.
+ * Compare MACs with hydro_equal().
+ *
+ * @return -1 if `key` is from another suite.
+ */
 int hydro_hash_init(hydro_hash_state *state,
                     const char        ctx[HYDRO_CONTEXTBYTES],
                     const uint8_t     key[HYDRO_KEYBYTES])
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Adds `in` to the hash.
+ *
+ * @return -1 only for a mistake in the call, like a `state` that isn't set up.
+ */
 int hydro_hash_update(hydro_hash_state *state, const void *in, size_t in_len)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Writes the hash to `out`, and wipes `state`.
+ *
+ * `out_len` must be at least HYDRO_HASH_BYTES_MIN.
+ *
+ * @return -1 only for a mistake in the call.
+ */
 int hydro_hash_final(hydro_hash_state *state, uint8_t *out, size_t out_len)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Hashes `in` in one call, like hydro_hash_init(), hydro_hash_update() and hydro_hash_final().
+ *
+ * `key` is NULL for a plain hash, as with hydro_hash_init().
+ *
+ * @return -1 if `key` is from another suite.
+ */
 int hydro_hash_hash(uint8_t       *out,
                     size_t         out_len,
                     const void    *in,
@@ -963,9 +999,20 @@ int hydro_hash_hash(uint8_t       *out,
     HYDRO_CHECK_SIZE(key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Key derivation
+ * @{ */
 
+/**
+ * Derives a subkey from a master key: each `subkey_id` and context gives an unrelated one.
+ *
+ * The subkey gets its own key ID, or 0 if the one of the master key is 0.
+ *
+ * @return -1 if `master_key` is from another suite.
+ */
 int hydro_kdf_derive(uint8_t       subkey[HYDRO_KEYBYTES],
                      uint64_t      subkey_id,
                      const char    ctx[HYDRO_CONTEXTBYTES],
@@ -974,6 +1021,13 @@ int hydro_kdf_derive(uint8_t       subkey[HYDRO_KEYBYTES],
     HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_kdf_derive(), for any number of bytes.
+ *
+ * A shorter output is the start of a longer one with the same arguments.
+ *
+ * @return -1 if `master_key` is from another suite.
+ */
 int hydro_kdf_derive_bytes(uint8_t       *out,
                            size_t         out_len,
                            uint64_t       subkey_id,
@@ -981,6 +1035,8 @@ int hydro_kdf_derive_bytes(uint8_t       *out,
                            const uint8_t  master_key[HYDRO_KEYBYTES])
     HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
