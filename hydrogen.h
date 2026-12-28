@@ -1040,21 +1040,50 @@ int hydro_kdf_derive_bytes(uint8_t       *out,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Pending sessions: a server waiting for the client
+ * @{ */
 
+/**
+ * What a server has after a handshake, until a first message from the client is admitted.
+ *
+ * It can only receive, it must not be copied, and it usually takes 496 bytes.
+ * Threads must not use the same one at the same time.
+ * If the client already has a session, the new one replaces it when it's admitted, not before. Then wipe the older pending sessions of that client.
+ * Before removing or moving keys in the `peer_pks` given to hydro_kx_kk_2_keyring(), wipe the pending sessions made with it.
+ */
 typedef struct hydro_session_pending {
     hydro_session rx;
     uint8_t       tx_key[32];
-    uint8_t       binding[HYDRO_SESSION_BINDINGBYTES];
+    uint8_t       binding[HYDRO_SESSION_BINDINGBYTES]; /**< Same as in the pair, and the only field that isn't private */
     uint8_t       peer_found;
     uint8_t       role;
     uint8_t       reserved[6];
     size_t        peer_index;
 } hydro_session_pending;
 
+/**
+ * Like hydro_session_split(), for a server that must wait for a first message from the client before it can send.
+ *
+ * It's for a server that answers with hydro_kem_encaps().
+ * Admitting a message only proves that the client is there now if `session` has fresh randomness from the server, as with hydro_kem_encaps().
+ * Otherwise, a copy of an old first message is admitted too.
+ *
+ * @return -1 only for a mistake in the call, like a session without a key.
+ */
 int  hydro_session_split_pending(hydro_session         *session,
                                  hydro_session_pending *pending,
                                  hydro_role             role) HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Decrypts the first message from the client, received in order, and makes the pair if it's authentic.
+ *
+ * Then the message is in `m`, `pending` can't be used any more, and the next messages go to `pair->rx`.
+ * On -1, drop the message and keep waiting: `pending` doesn't change, and if the message isn't authentic, `m` gets zeros like with hydro_session_decrypt().
+ * `m` can be `c`, and `peer_index_out` may be NULL.
+ * `*peer_index_out` gets the index of the client in `peer_pks` with hydro_kx_kk_2_keyring(), 0 with hydro_kx_kk_2(), and SIZE_MAX with the other handshakes.
+ *
+ * @return -1 if the message isn't authentic, doesn't fit in `m`, or comes from a client that hydro_kx_kk_2_keyring() didn't know.
+ */
 int  hydro_session_admit(hydro_session_pending *pending,
                          hydro_session_pair    *pair,
                          size_t                *peer_index_out,
@@ -1067,6 +1096,14 @@ int  hydro_session_admit(hydro_session_pending *pending,
     HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_session_admit(), for messages received in any order.
+ *
+ * `win` must be a new window, to keep using with the pair after this.
+ * Its bitmap can't be the one of another window.
+ *
+ * @return -1 like hydro_session_admit(), and also if `win` rejects `msg_id`.
+ */
 int  hydro_session_admit_at(hydro_session_pending *pending,
                             hydro_session_pair    *pair,
                             size_t                *peer_index_out,
@@ -1081,7 +1118,15 @@ int  hydro_session_admit_at(hydro_session_pending *pending,
     HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Erases a pending session.
+ *
+ * The library has no clock: call it when the deadline of the handshake passes, or when the client isn't accepted.
+ * Anyone can make a server create pending sessions, so limit how many it keeps.
+ */
 void hydro_session_pending_wipe(hydro_session_pending *pending);
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
