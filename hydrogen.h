@@ -776,23 +776,44 @@ void hydro_session_pair_wipe(hydro_session_pair *pair);
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Replay windows
+ * @{ */
 
+/**
+ * Rejects messages that were already received, or that are too old (RFC 6479).
+ *
+ * With `word_count` words, that must be at least 2, a `msg_id` is too old when it's (word_count - 1) * 64 or more behind the highest one.
+ * Applications can read `has_max` and `max_msg_id`, with the lock they use for hydro_replay_accept(), and the other fields are private.
+ */
 typedef struct hydro_replay_window {
     uint64_t *bitmap;
     size_t    word_count;
-    uint64_t  max_msg_id;
+    uint64_t  max_msg_id; /**< The highest accepted `msg_id`, if `has_max` is 1 */
     uint64_t  floor_id;
-    uint8_t   has_max;
+    uint8_t   has_max; /**< 1 once a `msg_id` was accepted */
     uint8_t   has_floor;
     uint8_t   reserved[6];
 } hydro_replay_window;
 
+/**
+ * Sets up a window that keeps track of what was received in `bitmap`, of `word_count` words.
+ *
+ * `win` keeps a pointer to `bitmap`, so don't move or copy it after this.
+ * A copy wouldn't know what the other one has accepted.
+ *
+ * @return -1 only for a mistake in the call, like a `word_count` below 2.
+ */
 int hydro_replay_init(hydro_replay_window *win,
                       uint64_t            *bitmap,
                       size_t               word_count)
     HYDRO_CHECK_LIST(bitmap, word_count * sizeof *bitmap)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_replay_init(), but every `msg_id` up to `floor_msg_id` is rejected, like those that could have been used before a restart.
+ *
+ * @return -1 only for a mistake in the call.
+ */
 int hydro_replay_init_floor(hydro_replay_window *win,
                             uint64_t            *bitmap,
                             size_t               word_count,
@@ -800,9 +821,24 @@ int hydro_replay_init_floor(hydro_replay_window *win,
     HYDRO_CHECK_LIST(bitmap, word_count * sizeof *bitmap)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Marks `msg_id` as received.
+ *
+ * Call it only for a message that was authenticated, and on -1, wipe the message and drop it.
+ *
+ * @return -1 if `msg_id` was already received, or is too old.
+ */
 int hydro_replay_accept(hydro_replay_window *win,
                         uint64_t             msg_id) HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Decrypts a message like hydro_session_decrypt_at(), and marks it as received in `win`.
+ *
+ * This is for a single thread, or with a lock.
+ * If the message isn't authentic, or `win` rejects its `msg_id`, `m` gets zeros instead of it, and `win` doesn't change.
+ *
+ * @return -1 if the message isn't authentic, doesn't fit in `m`, or `win` rejects its `msg_id`.
+ */
 int hydro_session_decrypt_at_window(const hydro_session *session,
                                     hydro_replay_window *win,
                                     void                *m,
@@ -814,6 +850,8 @@ int hydro_session_decrypt_at_window(const hydro_session *session,
                                     size_t               adlen)
     HYDRO_CHECK_SIZE(m, m_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
