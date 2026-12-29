@@ -21,9 +21,13 @@ __unsafe static volatile bool     hydro_internal_avr_fired;
 
 ISR(WDT_vect)
 {
-    static uint16_t previous;
-    const uint16_t  now = TCNT1;
+    __unsafe static uint16_t previous;
+    uint16_t                 now;
 
+    __unsafe
+    {
+        now = TCNT1;
+    }
     hydro_internal_avr_period = (uint16_t) (now - previous);
     hydro_internal_avr_fired  = true;
     previous                  = now;
@@ -41,7 +45,7 @@ hydro_internal_avr_set_watchdog(uint8_t wdtcsr)
                          "r"(wdtcsr));
 }
 
-__unsafe static bool
+static bool
 hydro_internal_avr_wait(uint16_t *period)
 {
     uint32_t timeout = 0x100000UL;
@@ -53,15 +57,18 @@ hydro_internal_avr_wait(uint16_t *period)
         }
     }
     /* Reading 16 bits takes two instructions. */
-    cli();
-    *period = hydro_internal_avr_period;
-    sei();
+    __unsafe
+    {
+        cli();
+        *period = hydro_internal_avr_period;
+        sei();
+    }
 
     return true;
 }
 
 /* Returns how many samples had some jitter. */
-__unsafe static uint16_t
+static uint16_t
 hydro_internal_avr_collect(uint8_t seed[32])
 {
     uint64_t st[25];

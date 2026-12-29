@@ -264,10 +264,10 @@ hydro_random_reseed(void)
 }
 
 #ifdef HYDRO_TEST_HOOKS
-__unsafe void
+void
 hydro_internal_test_rng_set_counter(uint64_t counter)
 {
-    hydro_internal_rng_get()->counter = counter;
+    hydro_internal_rng_global.counter = counter;
 }
 
 void

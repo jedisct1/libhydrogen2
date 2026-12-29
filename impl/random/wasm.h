@@ -3,7 +3,7 @@
 /* From the C library or the application. It must stop the program if there is no entropy. */
 void arc4random_buf(void *buf, size_t size);
 
-__unsafe static int
+static int
 hydro_internal_entropy(uint8_t seed[32])
 {
     arc4random_buf(seed, 32);

@@ -1,7 +1,7 @@
 #include <pico/mutex.h>
 
 /* The SDK initializes this before main(). It works across cores, but not in interrupt handlers. */
-auto_init_mutex(hydro_internal_rng_mutex);
+__unsafe auto_init_mutex(hydro_internal_rng_mutex);
 
 __unsafe static void
 hydro_internal_rng_lock(void)

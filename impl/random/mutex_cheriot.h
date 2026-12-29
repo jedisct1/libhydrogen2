@@ -1,6 +1,6 @@
 #include <locks.h>
 
-__unsafe static struct FlagLockState hydro_internal_rng_mutex;
+static struct FlagLockState hydro_internal_rng_mutex;
 
 __unsafe static void
 hydro_internal_rng_lock(void)

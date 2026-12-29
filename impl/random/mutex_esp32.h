@@ -2,7 +2,7 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
-__unsafe static SemaphoreHandle_t hydro_internal_rng_mutex;
+__unsafe static SemaphoreHandle_t _Nullable hydro_internal_rng_mutex;
 __unsafe static StaticSemaphore_t hydro_internal_rng_mutex_storage;
 __unsafe static portMUX_TYPE      hydro_internal_rng_mutex_guard = portMUX_INITIALIZER_UNLOCKED;
 

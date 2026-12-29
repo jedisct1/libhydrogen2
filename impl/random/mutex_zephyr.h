@@ -1,6 +1,6 @@
 #include <zephyr/kernel.h>
 
-static K_MUTEX_DEFINE(hydro_internal_rng_mutex);
+__unsafe static K_MUTEX_DEFINE(hydro_internal_rng_mutex);
 
 __unsafe static void
 hydro_internal_rng_lock(void)

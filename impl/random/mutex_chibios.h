@@ -1,6 +1,6 @@
 #include <ch.h>
 
-static MUTEX_DECL(hydro_internal_rng_mutex);
+__unsafe static MUTEX_DECL(hydro_internal_rng_mutex);
 
 __unsafe static void
 hydro_internal_rng_lock(void)

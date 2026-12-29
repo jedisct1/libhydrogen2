@@ -9,7 +9,7 @@
  */
 #define HYDRO_INTERNAL_PICO_READS 1024
 
-__unsafe static int
+static int
 hydro_internal_entropy(uint8_t seed[32])
 {
     uint64_t st[25];
@@ -18,7 +18,10 @@ hydro_internal_entropy(uint8_t seed[32])
 
     hydro_internal_duplex_init(st, block, 0);
     for (i = 0; i < HYDRO_INTERNAL_PICO_READS; i++) {
-        hydro_internal_store64_le(&block[8 * (i % 8)], get_rand_64());
+        __unsafe
+        {
+            hydro_internal_store64_le(&block[8 * (i % 8)], get_rand_64());
+        }
         if (i % 8 == 7) {
             hydro_internal_absorb_chunk(st, block, sizeof block, HYDRO_INTERNAL_TRAILER_AD_ONLY);
         }
