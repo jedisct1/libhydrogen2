@@ -1676,39 +1676,94 @@ int hydro_kx_nn_3(hydro_kx_state     *state,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Signature keys
+ * @{ */
 
-#define HYDRO_SIGN_BYTES          (HYDRO_HEADERBYTES + 96)
-#define HYDRO_SIGN_PUBLICKEYBYTES (HYDRO_HEADERBYTES + 32 + 66560)
-#define HYDRO_SIGN_SECRETKEYBYTES (HYDRO_HEADERBYTES + 32 + 32)
+#define HYDRO_SIGN_BYTES          (HYDRO_HEADERBYTES + 96)         /**<    101 bytes */
+#define HYDRO_SIGN_PUBLICKEYBYTES (HYDRO_HEADERBYTES + 32 + 66560) /**< 66,597 bytes */
+#define HYDRO_SIGN_SECRETKEYBYTES (HYDRO_HEADERBYTES + 32 + 32)    /**<     69 bytes */
 
+/**
+ * A secret key for signing.
+ *
+ * It's a structure, so that compilers complain about a key exchange key, or plain bytes, where one is expected.
+ * To save it, copy the HYDRO_SIGN_SECRETKEYBYTES bytes of `bytes`, not the whole structure.
+ */
 typedef struct hydro_sign_secret_key {
-    uint8_t bytes[HYDRO_SIGN_SECRETKEYBYTES];
+    uint8_t bytes[HYDRO_SIGN_SECRETKEYBYTES]; /**< The header, a 32-byte secret seed, then a hash of the public key */
 } hydro_sign_secret_key;
 
+/**
+ * A key pair for signing.
+ *
+ * To save it, copy `pk` and `sk.bytes`, not the whole structure.
+ * To check a pair that comes from somewhere else, rebuild it from `sk` with hydro_sign_sk_to_keypair(), and compare the public keys.
+ * The public key has 65 KiB, so a key pair doesn't fit on a small stack.
+ */
 typedef struct hydro_sign_keypair {
     uint8_t               pk[HYDRO_SIGN_PUBLICKEYBYTES];
     hydro_sign_secret_key sk;
 } hydro_sign_keypair;
 
+/**
+ * The state of a signature, or of a verification, of a message given in parts.
+ *
+ * The fields are private, and it usually takes 736 bytes.
+ * It can be copied like hydro_hash_state.
+ */
 typedef struct hydro_sign_state {
     hydro_hash_state hash_st;
 } hydro_sign_state;
 
+/**
+ * Makes a key pair for signing.
+ *
+ * Its key ID is random, and never 0.
+ */
 void hydro_sign_keygen(hydro_sign_keypair *kp);
 
+/**
+ * Like hydro_sign_keygen(), but the same `seed` always gives the same key pair.
+ *
+ * `seed` must be random and secret.
+ */
 void hydro_sign_keygen_deterministic(hydro_sign_keypair *kp,
                                      const uint8_t       seed[HYDRO_SEEDBYTES])
     HYDRO_CHECK_SIZE(seed, HYDRO_SEEDBYTES);
 
+/**
+ * Rebuilds a key pair from a saved secret key, and checks that they match.
+ *
+ * `sk` can be `&kp->sk`.
+ * If the key is rejected, `*kp` is wiped, even if `sk` was in it.
+ *
+ * @return -1 if the bytes are not a signing key of this suite.
+ */
 int  hydro_sign_sk_to_keypair(hydro_sign_keypair          *kp,
                               const hydro_sign_secret_key *sk)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Changes the key ID of both keys.
+ *
+ * Signatures made before keep the old ID, and only verify with a public key that has it.
+ */
 void hydro_sign_set_key_id(hydro_sign_keypair *kp, uint32_t key_id);
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Signatures
+ * @{ */
 
+/**
+ * Signs `m`, and writes the signature to `csig`.
+ *
+ * Signing checks its own result, and gives -1 instead of a wrong signature.
+ *
+ * @return -1 if `sk` is damaged or from another suite, or if signing went wrong.
+ */
 int  hydro_sign_create(uint8_t                      csig[HYDRO_SIGN_BYTES],
                        const void                  *m,
                        size_t                       mlen,
@@ -1717,6 +1772,13 @@ int  hydro_sign_create(uint8_t                      csig[HYDRO_SIGN_BYTES],
     HYDRO_CHECK_SIZE(csig, HYDRO_SIGN_BYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Checks the signature `csig` of `m` with the public key `pk`.
+ *
+ * A `csig_len` other than HYDRO_SIGN_BYTES is rejected.
+ *
+ * @return -1 if the signature isn't valid for `m`, `ctx` and `pk`.
+ */
 int  hydro_sign_verify(const uint8_t *csig,
                        size_t         csig_len,
                        const void    *m,
@@ -1726,6 +1788,11 @@ int  hydro_sign_verify(const uint8_t *csig,
     HYDRO_CHECK_SIZE(pk, HYDRO_SIGN_PUBLICKEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_sign_verify(), with several public keys.
+ *
+ * @return -1 if no key accepts the signature.
+ */
 int  hydro_sign_verify_keyring(const uint8_t *csig,
                                size_t         csig_len,
                                const void    *m,
@@ -1736,21 +1803,50 @@ int  hydro_sign_verify_keyring(const uint8_t *csig,
     HYDRO_CHECK_LIST(pks, pk_count * HYDRO_SIGN_PUBLICKEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Signing and verifying a message in parts
+ * @{ */
 
+/**
+ * Starts signing or verifying a message given in parts.
+ *
+ * Then call hydro_sign_update() for each part, and one of the final functions, which wipe `state`, also when a signature is wrong.
+ * Signatures made this way verify with hydro_sign_verify(), and the other way around.
+ *
+ * @return -1 only for a mistake in the call.
+ */
 int  hydro_sign_init(hydro_sign_state *state, const char ctx[HYDRO_CONTEXTBYTES])
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Adds a part of the message.
+ *
+ * @return -1 only for a mistake in the call, like a `state` that isn't set up.
+ */
 int  hydro_sign_update(hydro_sign_state *state, const void *m, size_t mlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Signs the message like hydro_sign_create(), and wipes `state`.
+ *
+ * @return -1 if `sk` is damaged or from another suite, or if signing went wrong.
+ */
 int  hydro_sign_final_create(hydro_sign_state            *state,
                              uint8_t                      csig[HYDRO_SIGN_BYTES],
                              const hydro_sign_secret_key *sk)
     HYDRO_CHECK_SIZE(csig, HYDRO_SIGN_BYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Checks the signature of the message like hydro_sign_verify(), and wipes `state`.
+ *
+ * A wrong `csig_len` is rejected without changing `state`.
+ *
+ * @return -1 if the signature isn't valid.
+ */
 int  hydro_sign_final_verify(hydro_sign_state *state,
                              const uint8_t    *csig,
                              size_t            csig_len,
@@ -1758,6 +1854,13 @@ int  hydro_sign_final_verify(hydro_sign_state *state,
     HYDRO_CHECK_SIZE(pk, HYDRO_SIGN_PUBLICKEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_sign_final_verify(), with several public keys.
+ *
+ * It reads the message once, then tries matching keys until one verifies, like hydro_sign_verify_keyring().
+ *
+ * @return -1 if no key accepts the signature.
+ */
 int  hydro_sign_final_verify_keyring(hydro_sign_state *state,
                                      const uint8_t    *csig,
                                      size_t            csig_len,
@@ -1766,11 +1869,22 @@ int  hydro_sign_final_verify_keyring(hydro_sign_state *state,
     HYDRO_CHECK_LIST(pks, pk_count * HYDRO_SIGN_PUBLICKEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 #ifndef HYDRO_NO_UOV_EXPANDED
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Expanded signature keys
+ * Faster signing and verifying with the same key, for a lot of memory.
+ * Builds with -DHYDRO_NO_UOV_EXPANDED leave them out.
+ * @{ */
 
+/**
+ * A public key expanded by hydro_sign_expand_pk(), to verify faster when a key checks many signatures.
+ *
+ * It has about 400 KiB, so don't put it on the stack. The fields are private.
+ */
 typedef struct hydro_sign_pk_expanded {
     uint8_t header[HYDRO_HEADERBYTES];
     uint8_t pk_digest[32];
@@ -1778,6 +1892,12 @@ typedef struct hydro_sign_pk_expanded {
     uint8_t initialized;
 } hydro_sign_pk_expanded;
 
+/**
+ * A secret key expanded by hydro_sign_expand_sk(), to sign faster.
+ *
+ * It has about 340 KiB, so don't put it on the stack, and it holds the secret key: erase it with hydro_memzero() after use.
+ * The fields are private.
+ */
 typedef struct hydro_sign_sk_expanded {
     uint8_t header[HYDRO_HEADERBYTES];
     uint8_t sk_seed[32];
@@ -1786,15 +1906,30 @@ typedef struct hydro_sign_sk_expanded {
     uint8_t initialized;
 } hydro_sign_sk_expanded;
 
+/**
+ * Expands a public key for hydro_sign_verify_expanded().
+ *
+ * @return -1 if `pk` is from another suite.
+ */
 int hydro_sign_expand_pk(hydro_sign_pk_expanded *exp_pk,
                          const uint8_t           pk[HYDRO_SIGN_PUBLICKEYBYTES])
     HYDRO_CHECK_SIZE(pk, HYDRO_SIGN_PUBLICKEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Expands a secret key for hydro_sign_create_expanded(), and checks it like hydro_sign_sk_to_keypair().
+ *
+ * @return -1 if the bytes are not a signing key of this suite.
+ */
 int hydro_sign_expand_sk(hydro_sign_sk_expanded      *exp_sk,
                          const hydro_sign_secret_key *sk)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Signs like hydro_sign_create(), but faster.
+ *
+ * @return -1 if the key is from another suite, or if signing went wrong.
+ */
 int hydro_sign_create_expanded(uint8_t                       csig[HYDRO_SIGN_BYTES],
                                const void                   *m,
                                size_t                        mlen,
@@ -1803,6 +1938,11 @@ int hydro_sign_create_expanded(uint8_t                       csig[HYDRO_SIGN_BYT
     HYDRO_CHECK_SIZE(csig, HYDRO_SIGN_BYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Checks a signature like hydro_sign_verify(), but faster.
+ *
+ * @return -1 if the signature isn't valid.
+ */
 int hydro_sign_verify_expanded(const uint8_t                *csig,
                                size_t                        csig_len,
                                const void                   *m,
@@ -1811,6 +1951,7 @@ int hydro_sign_verify_expanded(const uint8_t                *csig,
                                const hydro_sign_pk_expanded *exp_pk)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
 #endif /* !HYDRO_NO_UOV_EXPANDED */
 #endif /* !HYDRO_NO_PQ */
 
