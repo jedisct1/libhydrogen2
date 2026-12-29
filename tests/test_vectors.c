@@ -1,7 +1,4 @@
-/*
- * Replays the vectors of the suite of this build, tests/vectors/suiteNN.h, with the public API.
- * suiteNN.txt has the same data, and lists the calls of every scenario.
- */
+/* Replays the vectors of the suite of this build, tests/vectors/suiteNN.h, with the public API. */
 
 #include <signal.h>
 #include <stdbool.h>
