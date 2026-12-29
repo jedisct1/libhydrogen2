@@ -2155,36 +2155,109 @@ int hydro_pwhash_inspect(hydro_pwhash_info *info,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Random numbers
+ * @{ */
 
+/**
+ * Sets up the random number generator: call this once at startup, and check the result.
+ *
+ * Only applications that never use random numbers, not even to make a key or a nonce, don't have to.
+ * Calling it again is harmless.
+ *
+ * @return -1 if the entropy source failed, or with -DHYDRO_NO_PLATFORM_TRNG, until hydro_random_inject_entropy() gave a first seed.
+ */
 int      hydro_init(void) HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Returns a random 32-bit number.
+ */
 uint32_t hydro_random_u32(void);
 
+/**
+ * Returns a random number from 0 to `upper_bound` - 1, without bias.
+ *
+ * It returns 0 if `upper_bound` is below 2.
+ */
 uint32_t hydro_random_uniform(uint32_t upper_bound);
 
+/**
+ * Fills `out` with random bytes.
+ */
 void     hydro_random_buf(void *out, size_t out_len);
 
+/**
+ * Fills `out` with bytes that only depend on `seed`.
+ *
+ * The same seed always gives the same bytes, and a shorter output is the start of a longer one.
+ */
 void     hydro_random_buf_deterministic(void          *out,
                                         size_t         out_len,
                                         const uint8_t  seed[HYDRO_SEEDBYTES])
     HYDRO_CHECK_SIZE(seed, HYDRO_SEEDBYTES);
 
+/**
+ * Mixes extra input into the generator.
+ *
+ * If the entropy source may be weak, or the same at every boot, inject a random 32-byte secret provisioned for this device, then a boot counter that was incremented and durably saved, in one call, before anything draws random numbers.
+ * With -DHYDRO_NO_PLATFORM_TRNG, do it before hydro_init(), with at least 32 bytes in the first call, and otherwise right after hydro_init() succeeds.
+ * A device ID can't replace them: it isn't secret, and it doesn't change between boots.
+ */
 void     hydro_random_inject_entropy(const void *entropy, size_t entropy_len);
 
+/**
+ * Replaces the state of the generator with a new one made from it.
+ *
+ * Every draw already does this.
+ */
 void     hydro_random_ratchet(void);
 
+/**
+ * Mixes a new seed from the entropy source into the generator, and stops the program if the source fails.
+ *
+ * With -DHYDRO_NO_PLATFORM_TRNG, it always stops the program: use hydro_random_inject_entropy() instead.
+ * Strict C99 builds can't notice a fork(), so the child process must call it, or hydro_random_inject_entropy() with 32 new bytes with -DHYDRO_NO_PLATFORM_TRNG, before it needs random numbers.
+ * After fork() in a program with threads, the child must not use the library before exec().
+ */
 void     hydro_random_reseed(void);
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Utilities
+ * @{ */
 
+/**
+ * Erases memory, in a way that the compiler can't remove.
+ */
 void  hydro_memzero(void *pnt, size_t len);
 
+/**
+ * Compares two buffers in constant time.
+ *
+ * @return true if they are the same, and false if they aren't, or if both pointers are the same, which is usually a mistake.
+ */
 bool  hydro_equal(const void *b1_, const void *b2_, size_t len) HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Writes `bin` in lowercase hexadecimal, and a final 0, into `hex`.
+ *
+ * `hex` needs 2 * `bin_len` + 1 bytes.
+ *
+ * @return `hex`.
+ */
 char *hydro_bin2hex(char *hex, size_t hex_maxlen, const uint8_t *bin, size_t bin_len)
     HYDRO_CHECK_SIZE(hex, hex_maxlen);
 
+/**
+ * Decodes hexadecimal, in either case, into `bin`.
+ *
+ * `ignore` may be NULL, or a string of characters that are skipped between bytes, like ":", but hexadecimal digits are always decoded.
+ * `hex_end_p` may be NULL, and then everything in `hex` must be a digit or ignored.
+ * If not, decoding stops at the first other character between two bytes, and `*hex_end_p` points to it.
+ *
+ * @return The number of bytes, or -1 if the input isn't valid or doesn't fit in `bin`.
+ */
 int   hydro_hex2bin(uint8_t     *bin,
                     size_t       bin_maxlen,
                     const char  *hex,
@@ -2194,14 +2267,31 @@ int   hydro_hex2bin(uint8_t     *bin,
     HYDRO_CHECK_SIZE(bin, bin_maxlen)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Pads the `unpadded_buflen` bytes of `buf` to a multiple of `blocksize`, so that the exact length of a message doesn't show once it's encrypted.
+ *
+ * There is always at least one byte of padding, and the result must fit in `max_buflen` bytes.
+ * With a power of 2 as `blocksize`, the time it takes doesn't depend on the length.
+ *
+ * @return The new length, or -1 if it doesn't fit in `max_buflen`.
+ */
 int   hydro_pad(unsigned char *buf,
                 size_t         unpadded_buflen,
                 size_t         blocksize,
                 size_t         max_buflen) HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Finds the length of a message padded by hydro_pad().
+ *
+ * `buf` doesn't change.
+ *
+ * @return The length without the padding, or -1 if the padding isn't valid.
+ */
 int   hydro_unpad(const unsigned char *buf,
                   size_t               padded_buflen,
                   size_t               blocksize) HYDRO_WARN_UNUSED_RESULT;
+
+/** @} */
 
 #ifdef __cplusplus
 }
