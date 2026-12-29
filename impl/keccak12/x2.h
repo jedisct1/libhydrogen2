@@ -5,10 +5,10 @@
  *   SET1(a), SET(a, b)     both lanes set to a, lanes set to a and b
  *   GET0(v)                the first lane
  *   LOW(v, w), HIGH(v, w)  the first lanes of v and w, the second lanes of v and w
- *   LOAD(p), STORE(p, v)   16 bytes, without any alignment
  */
 
 #ifndef HYDRO_INTERNAL_X2_XOR5
+#    define HYDRO_INTERNAL_X2_UNSAFE
 #    define HYDRO_INTERNAL_X2_XOR5(A, B, C, D, E)                                               \
         HYDRO_INTERNAL_X2_XOR(HYDRO_INTERNAL_X2_XOR(HYDRO_INTERNAL_X2_XOR(A, B),                \
                                                     HYDRO_INTERNAL_X2_XOR(C, D)), E)
@@ -17,6 +17,22 @@
 #    define HYDRO_INTERNAL_X2_CHI(A, B, C) HYDRO_INTERNAL_X2_XOR(A, HYDRO_INTERNAL_X2_ANDNOT(C, B))
 #    define HYDRO_INTERNAL_X2_IOTA(A, RC)  HYDRO_INTERNAL_X2_XOR(A, HYDRO_INTERNAL_X2_SET1(RC))
 #endif
+
+HYDRO_INTERNAL_ALWAYS_INLINE HYDRO_INTERNAL_X2_V
+hydro_internal_load_x2(const uint8_t p[16])
+{
+    HYDRO_INTERNAL_X2_V v;
+
+    __builtin_memcpy(&v, p, sizeof v);
+
+    return v;
+}
+
+HYDRO_INTERNAL_ALWAYS_INLINE void
+hydro_internal_store_x2(uint8_t p[16], HYDRO_INTERNAL_X2_V v)
+{
+    __builtin_memcpy(p, &v, sizeof v);
+}
 
 HYDRO_INTERNAL_X2_UNSAFE HYDRO_INTERNAL_ALWAYS_INLINE void
 hydro_internal_keccak12_x2(HYDRO_INTERNAL_X2_V st[25])
@@ -30,7 +46,7 @@ hydro_internal_keccak12_x2(HYDRO_INTERNAL_X2_V st[25])
     }
 }
 
-HYDRO_INTERNAL_X2_UNSAFE static void
+static void
 hydro_internal_absorb_chunks_x2(uint64_t inner[9], uint8_t cvs[2 * HYDRO_INTERNAL_CVBYTES],
                                 const uint64_t start[9],
                                 const uint8_t  in[2 * HYDRO_INTERNAL_CHUNKBYTES], uint64_t first,
@@ -46,8 +62,8 @@ hydro_internal_absorb_chunks_x2(uint64_t inner[9], uint8_t cvs[2 * HYDRO_INTERNA
     }
     for (offset = 0; offset < HYDRO_INTERNAL_CHUNKBYTES; offset += HYDRO_INTERNAL_BLOCKBYTES) {
         for (i = 0; i < 16; i += 2) {
-            a         = HYDRO_INTERNAL_X2_LOAD(&in[offset + 8 * (size_t) i]);
-            b         = HYDRO_INTERNAL_X2_LOAD(&in[HYDRO_INTERNAL_CHUNKBYTES + offset +
+            a         = hydro_internal_load_x2(&in[offset + 8 * (size_t) i]);
+            b         = hydro_internal_load_x2(&in[HYDRO_INTERNAL_CHUNKBYTES + offset +
                                                    8 * (size_t) i]);
             st[i]     = HYDRO_INTERNAL_X2_LOW(a, b);
             st[i + 1] = HYDRO_INTERNAL_X2_HIGH(a, b);
@@ -63,14 +79,14 @@ hydro_internal_absorb_chunks_x2(uint64_t inner[9], uint8_t cvs[2 * HYDRO_INTERNA
         inner[i] = HYDRO_INTERNAL_X2_GET0(st[16 + i]);
     }
     for (i = 0; i < 8; i += 2) {
-        HYDRO_INTERNAL_X2_STORE(&cvs[8 * i], HYDRO_INTERNAL_X2_LOW(st[i], st[i + 1]));
-        HYDRO_INTERNAL_X2_STORE(&cvs[HYDRO_INTERNAL_CVBYTES + 8 * i],
+        hydro_internal_store_x2(&cvs[8 * i], HYDRO_INTERNAL_X2_LOW(st[i], st[i + 1]));
+        hydro_internal_store_x2(&cvs[HYDRO_INTERNAL_CVBYTES + 8 * i],
                                 HYDRO_INTERNAL_X2_HIGH(st[i], st[i + 1]));
     }
     HYDRO_INTERNAL_WIPE_OBJECT(&st);
 }
 
-HYDRO_INTERNAL_X2_UNSAFE static void
+static void
 hydro_internal_xor_blocks_x2(uint8_t buf[2 * HYDRO_INTERNAL_BLOCKBYTES], const uint64_t inner[9],
                              uint64_t index)
 {
@@ -93,8 +109,8 @@ hydro_internal_xor_blocks_x2(uint8_t buf[2 * HYDRO_INTERNAL_BLOCKBYTES], const u
         q = &buf[HYDRO_INTERNAL_BLOCKBYTES + 8 * i];
         a = HYDRO_INTERNAL_X2_LOW(st[i], st[i + 1]);
         b = HYDRO_INTERNAL_X2_HIGH(st[i], st[i + 1]);
-        HYDRO_INTERNAL_X2_STORE(p, HYDRO_INTERNAL_X2_XOR(HYDRO_INTERNAL_X2_LOAD(p), a));
-        HYDRO_INTERNAL_X2_STORE(q, HYDRO_INTERNAL_X2_XOR(HYDRO_INTERNAL_X2_LOAD(q), b));
+        hydro_internal_store_x2(p, HYDRO_INTERNAL_X2_XOR(hydro_internal_load_x2(p), a));
+        hydro_internal_store_x2(q, HYDRO_INTERNAL_X2_XOR(hydro_internal_load_x2(q), b));
     }
     HYDRO_INTERNAL_WIPE_OBJECT(&st);
 }
