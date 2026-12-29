@@ -2,7 +2,7 @@
 #define pqov_is_H
 
 /*
- * Entries 0 to 9 and 19 of the OV(16,160,64)-classic KAT file of pqov, made by tests/gen_std_vectors.py.
+ * Entries 0 to 9 and 19 of the OV(16,160,64)-classic KAT file of pqov, made by tests/gen_std_vectors.zig.
  * Entry 19 is the first one where signing needs a second try.
  *
  * Source: the round3 release of github.com/pqov/pqov.
