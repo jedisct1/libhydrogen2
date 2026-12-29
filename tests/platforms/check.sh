@@ -5,11 +5,13 @@
 # The SDKs are not needed: the directories next to this script have the few declarations that the library uses.
 # clang compiles for the CPU of the platform, and other compilers only check the code, for the CPU of the host.
 # Windows, macOS, the BSDs and WebAssembly need zig.
+# If safecc is installed, it also checks the code for microcontrollers and WebAssembly.
 
 cd "$(dirname "$0")/../.." || exit 1
 
 CC=${1:-clang}
 ZIG=${ZIG:-/opt/zig/bin/zig}
+SAFECC=${SAFECC:-safecc}
 TAG=-DHYDRO_TAGBYTES=${TAGBYTES-32}
 WARN="-Wall -Wextra -Werror $TAG"
 MOCKS=tests/platforms
@@ -42,10 +44,23 @@ compile() {
     fi
 }
 
+# safe <name> <CPU flags for clang> <directory> <flags>
+safe() {
+    command -v "$SAFECC" >/dev/null || return
+    name=$1
+    shift
+    (
+        CC="$SAFECC -fsyntax-only -fsafe-c-bounds=runtime -Wno-unused-command-line-argument"
+        compile "$@"
+    )
+    result "$name, safecc" $?
+}
+
 # accepts <name> <CPU flags for clang> <directory> <flags>
 accepts() {
     name=$1
     shift
+    safe "$name" "$@" -DHYDRO_NO_PQ
     compile "$@"
     result "$name" $?
     compile "$@" -DHYDRO_NO_PQ
@@ -123,9 +138,14 @@ accepts 'STM32F411, HYDRO_CUSTOM_RANDOM' "$m4" stm32 -DSTM32F4 -DSTM32F411xE \
     -DHYDRO_CUSTOM_RANDOM
 
 # The post-quantum functions need objects that are larger than what an AVR can address.
-compile "$avr -mmcu=atmega328p" avr -O2 -std=gnu11 -D__AVR__ -D__AVR_ATmega328P__ -DHYDRO_NO_PQ
+atmega='-std=gnu11 -D__AVR__ -D__AVR_ATmega328P__ -DHYDRO_NO_PQ'
+compile "$avr -mmcu=atmega328p" avr -O2 $atmega
 result 'ATmega328P, HYDRO_NO_PQ' $?
+safe ATmega328P "$avr -mmcu=atmega328p" avr $atmega
 rejects ATtiny85 HYDRO_CUSTOM_RANDOM "$avr -mmcu=attiny85" avr -D__AVR__ -D__AVR_ATtiny85__
+
+safe WebAssembly '--target=wasm32 -msimd128' libc -std=c99
+command -v "$SAFECC" >/dev/null || echo "skipped the Safe C checks: no $SAFECC"
 
 rejects 'An unknown platform' HYDRO_CUSTOM_RANDOM "$m4" libc
 

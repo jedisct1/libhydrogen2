@@ -61,6 +61,8 @@ DEFS_hooks   = $(HOOKDEFS) -DHYDRO_DEBUG_MISUSE
 DEFS_strict  = -DHYDRO_STRICT_C99 $(HOOKDEFS)
 DEFS_test    = $(TESTDEFS)
 DEFS_misuse  = $(TESTDEFS) -DHYDRO_DEBUG_MISUSE
+DEFS_neon    = --target=aarch64-none-elf -march=armv8.2-a+sha3 -ffreestanding \
+               -DHYDRO_PLATFORM_EXTENSIONS -DHYDRO_NO_PQ $(HOOKDEFS)
 
 BAREMETAL   = $(CLANG) $(WARN) -ffreestanding -Os $(BAREDEFS) $(PPFLAGS)
 TARGET_m4   = --target=thumbv7em-none-eabi -mcpu=cortex-m4
@@ -164,7 +166,7 @@ $(BUILD)/safe_test_pq: tests/test_pq.c $(LIBSRC) $(TESTHDR) | $(BUILD)
 	printf '#include "hydrogen.c"\n#include <test_pq.c>\n' > $@.c
 	$(SAFE) $(TESTDEFS) -DHYDRO_DEBUG_MISUSE -isystem tests $@.c -o $@
 
-safe: $(PROFILES:%=$(BUILD)/safe-%.o) \
+safe: $(PROFILES:%=$(BUILD)/safe-%.o) $(BUILD)/safe-neon.o \
       $(BUILD)/safe_test_vectors.ok $(BUILD)/safe_test_api.ok $(BUILD)/safe_test_pq.ok
 
 CTLEVELS = O1 O2 O3 Os
@@ -209,7 +211,7 @@ $(QEMURUNS): $(BUILD)/qemu-%.ok: tests/qemu.sh $(wildcard tests/*.c) $(LIBSRC) $
 qemu: $(QEMURUNS)
 
 platforms:
-	ZIG="$(ZIG)" sh tests/platforms/check.sh "$(CC)"
+	ZIG="$(ZIG)" SAFECC="$(SAFECC)" sh tests/platforms/check.sh "$(CC)"
 
 profiles: $(PROFILES:%=$(BUILD)/profile-%.o)
 $(BUILD)/profile-%.o: $(LIBSRC) | $(BUILD)
