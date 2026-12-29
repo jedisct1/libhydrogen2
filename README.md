@@ -1,3 +1,3 @@
 # Libhydrogen 2
 
-Libhydrogen, reimagined.
+Libhydrogen for a new era.
