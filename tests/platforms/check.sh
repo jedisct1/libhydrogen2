@@ -12,13 +12,26 @@ cd "$(dirname "$0")/../.." || exit 1
 CC=${1:-clang}
 ZIG=${ZIG:-/opt/zig/bin/zig}
 SAFECC=${SAFECC:-safecc}
-TAG=-DHYDRO_TAGBYTES=${TAGBYTES-32}
-WARN="-Wall -Wextra -Werror $TAG"
+WARN="-Wall -Wextra -Werror -DHYDRO_TAGBYTES=${TAGBYTES-32}"
 MOCKS=tests/platforms
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 failed=0
+jobs=0
+pids=
+
+# job <function> <arguments>: runs it in the background, and the end of the script prints its output
+job() {
+    jobs=$((jobs + 1))
+    mkdir "$tmp/$jobs" || exit 1
+    (
+        tmp=$tmp/$jobs
+        "$@" >"$tmp/output"
+        exit $failed
+    ) &
+    pids="$pids $!"
+}
 
 result() {
     if [ "$2" -eq 0 ]; then
@@ -44,6 +57,14 @@ compile() {
     fi
 }
 
+# compiles <name> <CPU flags for clang> <directory> <flags>
+compiles() {
+    name=$1
+    shift
+    compile "$@"
+    result "$name" $?
+}
+
 # safe <name> <CPU flags for clang> <directory> <flags>
 safe() {
     command -v "$SAFECC" >/dev/null || return
@@ -61,10 +82,8 @@ accepts() {
     name=$1
     shift
     safe "$name" "$@" -DHYDRO_NO_PQ
-    compile "$@"
-    result "$name" $?
-    compile "$@" -DHYDRO_NO_PQ
-    result "$name, HYDRO_NO_PQ" $?
+    compiles "$name" "$@"
+    compiles "$name, HYDRO_NO_PQ" "$@" -DHYDRO_NO_PQ
 }
 
 # rejects <name> <expected error> <CPU flags for clang> <directory> <flags>
@@ -87,13 +106,13 @@ hosted() {
     done
 }
 
-# runs <name> <compiler> <runner>
+# runs <name> <compiler and files> <runner>
 runs() {
     if ! command -v "$3" >/dev/null; then
         echo "skipped running on $1: no $3"
         return
     fi
-    $2 $WARN -O2 -std=c99 -I. hydrogen.c $MOCKS/run.c -o "$tmp/run.exe" >"$tmp/log" 2>&1 &&
+    $2 $WARN -O2 -std=c99 -I. -o "$tmp/run.exe" >"$tmp/log" 2>&1 &&
         "$3" "$tmp/run.exe" >>"$tmp/log" 2>&1
     result "$1, running" $?
 }
@@ -102,79 +121,77 @@ m0plus='--target=thumbv6m-none-eabi -mcpu=cortex-m0plus'
 m4='--target=thumbv7em-none-eabi -mcpu=cortex-m4'
 m33='--target=thumbv8m.main-none-eabi -mcpu=cortex-m33'
 rv32='--target=riscv32-none-elf -march=rv32imc -mabi=ilp32'
-# clang can't reliably generate code for this one yet.
-xtensa='--target=xtensa -fsyntax-only -Wno-unused-command-line-argument'
-# At -O0, clang runs out of registers for this one.
-avr='--target=avr'
+xtensa='--target=xtensa -fsyntax-only -Wno-unused-command-line-argument' # clang can't reliably generate code for it yet
+avr='--target=avr' # needs -O2, because clang runs out of registers at -O0
 
-accepts Zephyr "$m4" zephyr -std=c17 -D__ZEPHYR__=1
+job accepts Zephyr "$m4" zephyr -std=c17 -D__ZEPHYR__=1
 
 riot='-std=c11 -DRIOT_VERSION="2026.10"'
-accepts RIOT "$m4" riot $riot -DMODULE_PERIPH_HWRNG=1
-rejects 'RIOT without periph_hwrng' HYDRO_CUSTOM_RANDOM "$m4" riot $riot
+job accepts RIOT "$m4" riot $riot -DMODULE_PERIPH_HWRNG=1
+job rejects 'RIOT without periph_hwrng' HYDRO_CUSTOM_RANDOM "$m4" riot $riot
 
-accepts CHERIoT "$rv32" cheriot -std=gnu17 -D__CHERIOT__=20250812
+job accepts CHERIoT "$rv32" cheriot -std=gnu17 -D__CHERIOT__=20250812
 
-accepts 'ChibiOS 21.11' "$m4" chibios -std=c99 -DCHIBIOS
-accepts 'ChibiOS 20.3' "$m4" chibios -std=c99 -DCHIBIOS -DCHIBIOS_20_3
-rejects 'ChibiOS without HAL_USE_TRNG' HYDRO_CUSTOM_RANDOM "$m4" chibios -DCHIBIOS -DHAL_USE_TRNG=0
+job accepts 'ChibiOS 21.11' "$m4" chibios -std=c99 -DCHIBIOS
+job accepts 'ChibiOS 20.3' "$m4" chibios -std=c99 -DCHIBIOS -DCHIBIOS_20_3
+job rejects 'ChibiOS without HAL_USE_TRNG' HYDRO_CUSTOM_RANDOM "$m4" chibios -DCHIBIOS -DHAL_USE_TRNG=0
 
-accepts ESP32 "$xtensa" esp32 -std=gnu23 -DESP_PLATFORM
-accepts ESP32-C3 "$rv32" esp32 -std=gnu17 -DESP_PLATFORM
+job accepts ESP32 "$xtensa" esp32 -std=gnu23 -DESP_PLATFORM
+job accepts ESP32-C3 "$rv32" esp32 -std=gnu17 -DESP_PLATFORM
 
-accepts nRF52832 "$m4" nrf52 -std=c99 -DNRF52832_XXAA
-accepts nRF52840 "$m4" nrf52 -std=c99 -DNRF52840_XXAA
+job accepts nRF52832 "$m4" nrf52 -std=c99 -DNRF52832_XXAA
+job accepts nRF52840 "$m4" nrf52 -std=c99 -DNRF52840_XXAA
 
 pico='-std=gnu11 -DPICO_BUILD=1'
-accepts RP2040 "$m0plus" rp2040 $pico -DLIB_PICO_RAND=1
-accepts RP2350 "$m33" rp2040 $pico -DLIB_PICO_RAND=1
-rejects 'RP2040 without pico_rand' pico_rand "$m0plus" rp2040 $pico
+job accepts RP2040 "$m0plus" rp2040 $pico -DLIB_PICO_RAND=1
+job accepts RP2350 "$m33" rp2040 $pico -DLIB_PICO_RAND=1
+job rejects 'RP2040 without pico_rand' pico_rand "$m0plus" rp2040 $pico
 
-accepts STM32F407 "$m4" stm32 -std=gnu11 -DSTM32F4 -DSTM32F407xx
-accepts STM32F410 "$m4" stm32 -std=gnu11 -DSTM32F4 -DSTM32F410Rx
-accepts STM32L476 "$m4" stm32 -std=gnu11 -DSTM32L4 -DSTM32L476xx
-rejects STM32F411 HYDRO_CUSTOM_RANDOM "$m4" stm32 -DSTM32F4 -DSTM32F411xE
-accepts 'STM32F411, HYDRO_CUSTOM_RANDOM' "$m4" stm32 -DSTM32F4 -DSTM32F411xE \
+job accepts STM32F407 "$m4" stm32 -std=gnu11 -DSTM32F4 -DSTM32F407xx
+job accepts STM32F410 "$m4" stm32 -std=gnu11 -DSTM32F4 -DSTM32F410Rx
+job accepts STM32L476 "$m4" stm32 -std=gnu11 -DSTM32L4 -DSTM32L476xx
+job rejects STM32F411 HYDRO_CUSTOM_RANDOM "$m4" stm32 -DSTM32F4 -DSTM32F411xE
+job accepts 'STM32F411, HYDRO_CUSTOM_RANDOM' "$m4" stm32 -DSTM32F4 -DSTM32F411xE \
     -DHYDRO_CUSTOM_RANDOM
 
 # The post-quantum functions need objects that are larger than what an AVR can address.
 atmega='-std=gnu11 -D__AVR__ -D__AVR_ATmega328P__ -DHYDRO_NO_PQ'
-compile "$avr -mmcu=atmega328p" avr -O2 $atmega
-result 'ATmega328P, HYDRO_NO_PQ' $?
-safe ATmega328P "$avr -mmcu=atmega328p" avr $atmega
-rejects ATtiny85 HYDRO_CUSTOM_RANDOM "$avr -mmcu=attiny85" avr -D__AVR__ -D__AVR_ATtiny85__
+job compiles 'ATmega328P, HYDRO_NO_PQ' "$avr -mmcu=atmega328p" avr -O2 $atmega
+job safe ATmega328P "$avr -mmcu=atmega328p" avr $atmega
+job rejects ATtiny85 HYDRO_CUSTOM_RANDOM "$avr -mmcu=attiny85" avr -D__AVR__ -D__AVR_ATtiny85__
 
-safe WebAssembly '--target=wasm32 -msimd128' libc -std=c99
-command -v "$SAFECC" >/dev/null || echo "skipped the Safe C checks: no $SAFECC"
+job safe WebAssembly '--target=wasm32 -msimd128' libc -std=c99
+command -v "$SAFECC" >/dev/null || job echo "skipped the Safe C checks: no $SAFECC"
 
-rejects 'An unknown platform' HYDRO_CUSTOM_RANDOM "$m4" libc
+job rejects 'An unknown platform' HYDRO_CUSTOM_RANDOM "$m4" libc
 
-if [ "$(uname)" = Linux ]; then
-    $CC $WARN -Wno-unused-function -O2 -std=c99 -I. $MOCKS/linux.c -o "$tmp/linux" >"$tmp/log" 2>&1 &&
-        "$tmp/linux" >>"$tmp/log" 2>&1
-    result 'Linux without getrandom()' $?
-fi
+[ "$(uname)" != Linux ] ||
+    job runs 'Linux without getrandom()' "$CC -DHYDRO_NO_PQ -Wno-unused-function $MOCKS/linux.c" env
 
 if command -v "$ZIG" >/dev/null; then
-    hosted Windows "$ZIG cc -target x86_64-windows-gnu"
-    hosted macOS "$ZIG cc -target aarch64-macos"
-    hosted 'macOS 10.11' "$ZIG cc -target x86_64-macos" -mmacosx-version-min=10.11
-    hosted FreeBSD "$ZIG cc -target x86_64-freebsd"
-    hosted OpenBSD "$ZIG cc -target x86_64-openbsd"
-    hosted NetBSD "$ZIG cc -target x86_64-netbsd"
-    hosted Linux "$ZIG cc -target x86_64-linux-musl"
-    WINEDEBUG=-all
-    export WINEDEBUG
-    runs Windows "$ZIG cc -target x86_64-windows-gnu" wine
+    export WINEDEBUG=-all
+    job runs Windows "$ZIG cc -target x86_64-windows-gnu hydrogen.c $MOCKS/run.c" wine
+    job hosted Windows "$ZIG cc -target x86_64-windows-gnu"
+    job hosted macOS "$ZIG cc -target aarch64-macos"
+    job hosted 'macOS 10.11' "$ZIG cc -target x86_64-macos" -mmacosx-version-min=10.11
+    job hosted FreeBSD "$ZIG cc -target x86_64-freebsd"
+    job hosted OpenBSD "$ZIG cc -target x86_64-openbsd"
+    job hosted NetBSD "$ZIG cc -target x86_64-netbsd"
+    job hosted Linux "$ZIG cc -target x86_64-linux-musl"
 
     wasm="$ZIG cc -target wasm32-freestanding -fhosted -isystem tests/wasm/minilibc/include"
-    hosted WebAssembly "$wasm"
-    # The lock needs pthread.h, and wasm-minilibc doesn't have it.
-    ! $wasm $TAG -D_REENTRANT -c hydrogen.c -o "$tmp/hydrogen.o" >"$tmp/log" 2>&1 && grep -q "'pthread.h' file not found" "$tmp/log"
-    result 'WebAssembly with threads has a lock' $?
-    runs WebAssembly "$wasm tests/wasm/wasi.c tests/wasm/minilibc/src/libc.c" wasmtime
+    job hosted WebAssembly "$wasm"
+    job runs WebAssembly "$wasm hydrogen.c $MOCKS/run.c tests/wasm/wasi.c tests/wasm/minilibc/src/libc.c" wasmtime
+    CC=$wasm
+    job rejects 'WebAssembly with threads but without pthread.h' "'pthread.h' file not found" '' libc -D_REENTRANT
 else
-    echo "skipped Windows, macOS, the BSDs, Linux and WebAssembly: no zig"
+    job echo "skipped Windows, macOS, the BSDs, Linux and WebAssembly: no zig"
 fi
 
+jobs=0
+for pid in $pids; do
+    jobs=$((jobs + 1))
+    wait "$pid" || failed=1
+    cat "$tmp/$jobs/output" || failed=1
+done
 exit $failed
