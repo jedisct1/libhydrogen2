@@ -1957,12 +1957,30 @@ int hydro_sign_verify_expanded(const uint8_t                *csig,
 
 
 /* ------------------------------------------------------------------------ */
+/** @name Keys from passwords
+ * Passwords are hashed with `opslimit` rounds that take time, but not much memory, so GPUs can test guesses fast.
+ * Keep a `master_key` apart from the hashes, like in a configuration file or a secure element: without it, a copy of the database doesn't let anyone test passwords.
+ * @{ */
 
 #define HYDRO_PWHASH_SALTBYTES   16
-#define HYDRO_PWHASH_STOREDBYTES (HYDRO_SECRETBOX_HEADERBYTES + 131)
+#define HYDRO_PWHASH_STOREDBYTES (HYDRO_SECRETBOX_HEADERBYTES + 131) /**< A password record: 192 bytes by default */
 
+/**
+ * A good start for `opslimit` on a computer, about 0.2 seconds.
+ *
+ * Small devices need less: 5000 can take as long on a Cortex-M4.
+ * With `hydro_pwhash_deterministic*()`, store the value with the salt: the default can change, and that would give another key.
+ */
 #define HYDRO_PWHASH_OPSLIMIT_DEFAULT 1000000ULL
 
+/**
+ * Makes a key from a password, for example to encrypt a file.
+ *
+ * The same arguments always give the same key, so use a new random salt for each password or file.
+ * `master_key` may be NULL.
+ *
+ * @return -1 if `master_key` is from another suite.
+ */
 int hydro_pwhash_deterministic(uint8_t       derived_key[HYDRO_KEYBYTES],
                                const char   *passwd,
                                size_t        passwd_len,
@@ -1975,6 +1993,14 @@ int hydro_pwhash_deterministic(uint8_t       derived_key[HYDRO_KEYBYTES],
     HYDRO_CHECK_SIZE(salt, HYDRO_PWHASH_SALTBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_pwhash_deterministic(), for any number of bytes.
+ *
+ * A shorter output is the start of a longer one.
+ * `master_key` may be NULL.
+ *
+ * @return -1 if `master_key` is from another suite.
+ */
 int hydro_pwhash_deterministic_bytes(uint8_t       *out,
                                      size_t         out_len,
                                      const char    *passwd,
@@ -1987,9 +2013,22 @@ int hydro_pwhash_deterministic_bytes(uint8_t       *out,
     HYDRO_CHECK_SIZE(salt, HYDRO_PWHASH_SALTBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/** @} */
+
 
 /* ------------------------------------------------------------------------ */
+/** @name Password records
+ * @{ */
 
+/**
+ * Makes `stored`, the record to save for a password, that hydro_pwhash_verify() checks a password against.
+ *
+ * Make `master_key` with hydro_keygen(), and don't store it with the passwords.
+ * `static_key_out` and `ctx` are both NULL, or both set.
+ * If they are set, this also returns the key that hydro_pwhash_derive_static_key() would give for this record.
+ *
+ * @return -1 if `master_key` is from another suite.
+ */
 int hydro_pwhash_create(uint8_t       stored[HYDRO_PWHASH_STOREDBYTES],
                         uint8_t       static_key_out[HYDRO_KEYBYTES],
                         const char   *passwd,
@@ -2002,6 +2041,15 @@ int hydro_pwhash_create(uint8_t       stored[HYDRO_PWHASH_STOREDBYTES],
     HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Checks a password against its record.
+ *
+ * `opslimit_max` is the most work that you're willing to do for a password.
+ * Don't take it from the record.
+ * A record isn't tied to its account, so make sure that nobody can swap the records of two accounts.
+ *
+ * @return -1 for a wrong password, but also for a record that can't be opened or needs more work: hydro_pwhash_inspect() tells them apart.
+ */
 int hydro_pwhash_verify(const uint8_t *stored,
                         size_t         stored_len,
                         const char    *passwd,
@@ -2011,6 +2059,11 @@ int hydro_pwhash_verify(const uint8_t *stored,
     HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Like hydro_pwhash_verify(), with several master keys.
+ *
+ * @return -1 like hydro_pwhash_verify().
+ */
 int hydro_pwhash_verify_keyring(const uint8_t *stored,
                                 size_t         stored_len,
                                 const char    *passwd,
@@ -2021,6 +2074,13 @@ int hydro_pwhash_verify_keyring(const uint8_t *stored,
     HYDRO_CHECK_LIST(master_keys, master_key_count * HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Checks the password like hydro_pwhash_verify(), and gives a key for `ctx` that only someone who knows the password can get, for example to encrypt the data of the user.
+ *
+ * The key stays the same after hydro_pwhash_reencrypt() and hydro_pwhash_upgrade(), but a new record from hydro_pwhash_create() gives a new one.
+ *
+ * @return -1 like hydro_pwhash_verify().
+ */
 int hydro_pwhash_derive_static_key(uint8_t        static_key[HYDRO_KEYBYTES],
                                    const uint8_t *stored,
                                    size_t         stored_len,
@@ -2033,6 +2093,13 @@ int hydro_pwhash_derive_static_key(uint8_t        static_key[HYDRO_KEYBYTES],
     HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_CHECK_CTX HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Moves a record to `new_master_key`, without the password.
+ *
+ * `stored` only changes on success, and `new_master_key` can be `master_key`.
+ *
+ * @return -1 if `master_key` can't open the record, or `new_master_key` is from another suite.
+ */
 int hydro_pwhash_reencrypt(uint8_t       *stored,
                            size_t         stored_len,
                            const uint8_t  master_key[HYDRO_KEYBYTES],
@@ -2041,6 +2108,14 @@ int hydro_pwhash_reencrypt(uint8_t       *stored,
     HYDRO_CHECK_SIZE(new_master_key, HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * Raises the work of a password check to `opslimit_new`, without the password.
+ *
+ * `stored` only changes on success.
+ * It can't raise the work of the static key: for that, make a new record at the next login.
+ *
+ * @return -1 if `master_key` can't open the record, or `opslimit_new` is lower than the current work.
+ */
 int hydro_pwhash_upgrade(uint8_t       *stored,
                          size_t         stored_len,
                          const uint8_t  master_key[HYDRO_KEYBYTES],
@@ -2048,14 +2123,25 @@ int hydro_pwhash_upgrade(uint8_t       *stored,
     HYDRO_CHECK_SIZE(master_key, HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
 
+/**
+ * What hydro_pwhash_inspect() found.
+ */
 typedef struct hydro_pwhash_info {
-    uint64_t opslimit_base;
-    uint64_t opslimit_curr;
-    uint64_t effective_opslimit;
-    size_t   master_key_index;
-    bool     needs_rebase;
+    uint64_t opslimit_base;      /**< Work factor of the static key */
+    uint64_t opslimit_curr;      /**< Work factor of a password check */
+    uint64_t effective_opslimit; /**< max(opslimit_curr, target_opslimit), for a new record */
+    size_t   master_key_index;   /**< Entry of `master_keys` that opened `stored` */
+    bool     needs_rebase;       /**< opslimit_base < effective_opslimit: make a new record at the next login */
 } hydro_pwhash_info;
 
+/**
+ * Tells how `stored` was made, quickly, and without checking a password.
+ *
+ * Call it before a password check, and compare `opslimit_curr` with your `opslimit_max`, to tell a problem of the server from a wrong password.
+ * If no master key can open the record, `*info` is filled with zeros, and `master_key_index` is SIZE_MAX.
+ *
+ * @return -1 if no master key can open the record.
+ */
 int hydro_pwhash_inspect(hydro_pwhash_info *info,
                          const uint8_t     *stored,
                          size_t             stored_len,
@@ -2064,6 +2150,8 @@ int hydro_pwhash_inspect(hydro_pwhash_info *info,
                          uint64_t           target_opslimit)
     HYDRO_CHECK_LIST(master_keys, master_key_count * HYDRO_KEYBYTES)
     HYDRO_WARN_UNUSED_RESULT;
+
+/** @} */
 
 
 /* ------------------------------------------------------------------------ */
