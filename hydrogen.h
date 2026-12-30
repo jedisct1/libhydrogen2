@@ -571,11 +571,13 @@ int hydro_session_decrypt_detached(hydro_session *session,
  * @{ */
 
 /**
- * Like hydro_session_encrypt(), for the last message, which can be empty.
+ * Like hydro_session_encrypt(), for the last message of a stream. It can be empty.
  *
- * On success, the session is wiped, and only hydro_session_decrypt_final() accepts the message.
+ * Only hydro_session_decrypt_final() accepts it.
+ * This ends the stream, but not the session, that can be used for another one.
+ * Call hydro_session_wipe() when it's not needed any more.
  *
- * @return -1 only for a mistake in the call, and then the session doesn't change.
+ * @return -1 only for a mistake in the call.
  */
 int hydro_session_encrypt_final(hydro_session *session,
                                 uint8_t       *c,
@@ -589,10 +591,10 @@ int hydro_session_encrypt_final(hydro_session *session,
     HYDRO_WARN_UNUSED_RESULT;
 
 /**
- * Like hydro_session_decrypt(), for the last message.
+ * Like hydro_session_decrypt(), for the last message of a stream.
  *
- * Accept a file only if this succeeds: it rejects ordinary messages, and hydro_session_decrypt() rejects the last one.
- * On success, the session is wiped. On error, it doesn't change.
+ * Accept a file only if this succeeds: it rejects ordinary messages.
+ * This ends the stream, but not the session: call hydro_session_wipe() when it's not needed any more.
  *
  * @return -1 if the message isn't authentic, isn't the last one, or doesn't fit in `m`.
  */
@@ -742,10 +744,12 @@ typedef enum hydro_role {
 } hydro_role;
 
 /**
- * Makes a session for each direction from `session`, and wipes it.
+ * Makes a session for each direction from `session`.
  *
  * Both sides call it at the same point, with different roles.
- * `session` can be `&pair->tx` or `&pair->rx`.
+ * `session` can still be used after that, and splitting it again gives another pair.
+ * A later copy of `session` doesn't give the keys of the pair.
+ * If `session` is `&pair->tx` or `&pair->rx`, the pair replaces it.
  *
  * @return -1 only for a mistake in the call, like a session without a key.
  */

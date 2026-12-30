@@ -196,19 +196,20 @@ hydro_internal_kx_encrypt(hydro_session                                        *
     hydro_internal_session_rewind(hs, HYDRO_TAGBYTES);
 }
 
-/* Also wipes `hs`, even if the tag is wrong. */
 static int
 hydro_internal_kx_finish(hydro_session *hs, hydro_session_pair *pair,
                          const uint8_t tag[HYDRO_TAGBYTES])
 {
-    if (!hydro_internal_kx_tag_ok(hs, tag)) {
-        hydro_session_wipe(hs);
-        hydro_session_pair_wipe(pair);
-        return -1;
-    }
-    hydro_internal_split(hs, pair, HYDRO_ROLE_INITIATOR);
+    const bool ok = hydro_internal_kx_tag_ok(hs, tag);
 
-    return 0;
+    if (ok) {
+        hydro_internal_split(hs, pair, HYDRO_ROLE_INITIATOR);
+    } else {
+        hydro_session_pair_wipe(pair);
+    }
+    hydro_session_wipe(hs);
+
+    return ok ? 0 : -1;
 }
 
 /* For the patterns where the Initiator already knows the key of the Responder. */
@@ -384,6 +385,7 @@ hydro_internal_kx_nk_reply(hydro_session *hs, hydro_session_pending *pending,
     hydro_internal_kx_encaps_ephemeral(hs, packet2, e_ek);
     hydro_internal_kx_tag(hs, &packet2[HYDRO_INTERNAL_CTBYTES]);
     hydro_internal_pending_setup(pending, hs, HYDRO_ROLE_RESPONDER, 1, SIZE_MAX);
+    hydro_session_wipe(hs);
 }
 
 int
@@ -522,6 +524,7 @@ hydro_internal_kx_kk_reply(hydro_session *hs, hydro_session_pending *pending,
     hydro_internal_kx_encaps_static(hs, &packet2[HYDRO_INTERNAL_CTBYTES], peer_pk);
     hydro_internal_kx_tag(hs, &packet2[2 * HYDRO_INTERNAL_CTBYTES]);
     hydro_internal_pending_setup(pending, hs, HYDRO_ROLE_RESPONDER, peer_found, peer_index);
+    hydro_session_wipe(hs);
 }
 
 int

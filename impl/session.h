@@ -495,10 +495,8 @@ hydro_session_encrypt_final(hydro_session *session, uint8_t *c, size_t c_maxlen,
     }
     hydro_internal_absorb_chunk(session->st, hydro_internal_in(NULL, 0), 0,
                                 HYDRO_INTERNAL_TRAILER_FINAL);
-    hydro_internal_seal(session->st, c, m, mlen, ad, adlen);
-    hydro_session_wipe(session);
 
-    return 0;
+    return hydro_session_encrypt(session, c, c_maxlen, m, mlen, ad, adlen);
 }
 
 int
@@ -515,7 +513,7 @@ hydro_session_decrypt_final(hydro_session *session, void *m, size_t m_maxlen, co
     hydro_internal_absorb_chunk(st, hydro_internal_in(NULL, 0), 0, HYDRO_INTERNAL_TRAILER_FINAL);
     ok = hydro_internal_open(st, m, c, clen, ad, adlen, 1U);
     if (ok == 1U) {
-        hydro_session_wipe(session);
+        hydro_internal_session_commit(session, st);
     }
     hydro_internal_wipe_lanes(st, 25);
 
@@ -697,19 +695,20 @@ hydro_internal_direction_setup(hydro_session *session, const uint8_t key[32], hy
     hydro_internal_session_setup(session, key, 32, block, sizeof block, true);
 }
 
-/* Also wipes `session`. */
+/* A later copy of `session` must not give the keys of the pair. */
 static void
 hydro_internal_split_session(hydro_session *session, hydro_session *rx, uint8_t tx_key[32],
                              uint8_t binding[HYDRO_SESSION_BINDINGBYTES], hydro_role role)
 {
-    uint8_t        material[HYDRO_SESSION_BINDINGBYTES + 2 * 32];
-    const uint8_t *i2r = &material[HYDRO_SESSION_BINDINGBYTES];
-    const uint8_t *r2i = &material[HYDRO_SESSION_BINDINGBYTES + 32];
+    uint8_t        material[HYDRO_SESSION_BINDINGBYTES + 3 * 32];
+    const uint8_t *i2r     = &material[HYDRO_SESSION_BINDINGBYTES];
+    const uint8_t *r2i     = &material[HYDRO_SESSION_BINDINGBYTES + 32];
+    const uint8_t *next    = &material[HYDRO_SESSION_BINDINGBYTES + 64];
+    const uint8_t *nothing = hydro_internal_in(NULL, 0);
 
-    hydro_internal_absorb_chunk(session->st, hydro_internal_in(NULL, 0), 0,
-                                HYDRO_INTERNAL_TRAILER_SPLIT);
+    hydro_internal_absorb_chunk(session->st, nothing, 0, HYDRO_INTERNAL_TRAILER_SPLIT);
     hydro_internal_extract(material, sizeof material, session->st, 0);
-    hydro_session_wipe(session);
+    hydro_internal_session_setup(session, next, 32, nothing, 0, true);
     hydro_internal_memcpy(binding, material, HYDRO_SESSION_BINDINGBYTES);
     if (role == HYDRO_ROLE_INITIATOR) {
         hydro_internal_memcpy(tx_key, i2r, 32);
