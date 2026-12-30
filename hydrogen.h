@@ -2220,6 +2220,7 @@ void     hydro_random_ratchet(void);
  *
  * With -DHYDRO_NO_PLATFORM_TRNG, it always stops the program: use hydro_random_inject_entropy() instead.
  * Strict C99 builds can't notice a fork(), so the child process must call it, or hydro_random_inject_entropy() with 32 new bytes with -DHYDRO_NO_PLATFORM_TRNG, before it needs random numbers.
+ * The same goes for other builds if the child has the same process ID as the process that seeded the generator, like in a new PID namespace.
  * After fork() in a program with threads, the child must not use the library before exec().
  */
 void     hydro_random_reseed(void);
