@@ -767,9 +767,7 @@ check_message(size_t mlen, size_t adlen, kind order)
     CHECK(seal(&after, DISJOINT, order, c, clen, mlen > 0 ? m : NULL, mlen, msg_id, ad, adlen) ==
           0);
     CHECK(guards_ok(c, clen) && guards_ok(m, mlen));
-    CHECK(order == ORDERED ? is_at_offset(&after, true, TAGBYTES)
-          : order == FINAL ? is_filled(&after, 0, sizeof after)
-                           : same_session(&after, &start));
+    CHECK(order == INDEXED ? same_session(&after, &start) : is_at_offset(&after, true, TAGBYTES));
     for (where = IN_PLACE; where <= (order == FINAL ? IN_PLACE : DETACHED); where++) {
         session = start;
         CHECK(seal(&session, where, order, c2, clen, m, mlen, msg_id, ad, adlen) == 0);
@@ -1070,23 +1068,25 @@ static void
 test_split(void)
 {
     static const hydro_role roles[] = { HYDRO_ROLE_INITIATOR, HYDRO_ROLE_RESPONDER };
-    hydro_session           session;
+    hydro_session           session, after[2];
     hydro_session_pair      pairs[2], aliased;
     hydro_session_pending   pending;
+    uint8_t                 out[129];
     size_t                  i;
 
     for (i = 0; i < COUNT(roles); i++) {
         set_context("role=%zu", i);
         memset(&pairs[i], FILLER, sizeof pairs[i]);
-        start_session(&session);
-        CHECK(hydro_session_split(&session, &pairs[i], roles[i]) == 0);
-        CHECK(is_filled(&session, 0, sizeof session));
+        start_session(&after[i]);
+        CHECK(hydro_session_squeeze(&after[i], out, sizeof out) == 0);
+        CHECK(hydro_session_split(&after[i], &pairs[i], roles[i]) == 0);
+        CHECK(is_at_offset(&after[i], true, 0));
         CHECK(is_at_offset(&pairs[i].tx, true, 0) && is_at_offset(&pairs[i].rx, true, 0));
 
         memset(&pending, FILLER, sizeof pending);
         start_session(&session);
         CHECK(hydro_session_split_pending(&session, &pending, roles[i]) == 0);
-        CHECK(is_filled(&session, 0, sizeof session));
+        CHECK(same_session(&session, &after[i]));
         CHECK(pending.peer_found == 1 && pending.peer_index == SIZE_MAX);
         CHECK(is_filled(pending.reserved, 0, sizeof pending.reserved));
         CHECK(same_session(&pending.rx, &pairs[i].rx));
@@ -1094,6 +1094,7 @@ test_split(void)
     }
     CHECK(same_session(&pairs[0].tx, &pairs[1].rx) && same_session(&pairs[0].rx, &pairs[1].tx));
     CHECK(memcmp(pairs[0].binding, pairs[1].binding, sizeof pairs[0].binding) == 0);
+    CHECK(same_session(&after[0], &after[1]));
 
     set_context("session inside its pair");
     start_session(&aliased.tx);

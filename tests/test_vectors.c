@@ -343,20 +343,15 @@ replay_session_final(void)
     static const record records[] = {
         FINAL_RECORD(0), FINAL_RECORD(1), FINAL_RECORD(2), FINAL_RECORD(3), FINAL_RECORD(4),
     };
-    hydro_session session;
     hydro_session tx;
     hydro_session rx;
-    size_t        i;
 
-    CHECK(hydro_session_init_key(&session, "final___", vec_session_final_key) == 0);
-    for (i = 0; i < COUNT(records); i++) {
-        tx = session;
-        rx = session;
-        check_records(&tx, &rx, FINAL, &records[i], 1);
-        if (i == 0) {
-            CHECK(encrypts_to(&session, 7, VECTOR(session_final, first)));
-        }
-    }
+    CHECK(hydro_session_init_key(&tx, "final___", vec_session_final_key) == 0);
+    CHECK(hydro_session_init_key(&rx, "final___", vec_session_final_key) == 0);
+    check_records(&tx, &rx, FINAL, records, 1);
+    CHECK(encrypts_to(&tx, 7, VECTOR(session_final, ordered)));
+    CHECK(decrypts(&rx, 7, VECTOR(session_final, ordered)));
+    check_records(&tx, &rx, FINAL, &records[1], COUNT(records) - 1);
 }
 
 static void
@@ -453,6 +448,7 @@ replay_session_split(void)
     CHECK(encrypts_to(&res.tx, 4, VECTOR(session_split, r2i_0)));
     CHECK(encrypts_to(&ini.tx, 0, VECTOR(session_split, i2r_1)));
     CHECK(encrypts_to(&res.tx, 0, VECTOR(session_split, r2i_1)));
+    CHECK(encrypts_to(&st, 5, VECTOR(session_split, next)));
 }
 
 static void

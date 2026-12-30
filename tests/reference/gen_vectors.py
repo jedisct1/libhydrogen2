@@ -170,16 +170,17 @@ def session_ordered(s):
 def session_final(s):
     records = ((0, 0), (0, 0), (0, 7), (33, 0), (33, 7))
     key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x58)))
-    empty = h.hydro_session_init_key(b"final___", key)
-    started = copy.deepcopy(empty)
-    s.hex("first", h.hydro_session_encrypt(started, pattern(33), adpat(7)))
+    tx = h.hydro_session_init_key(b"final___", key)
+    rx = h.hydro_session_init_key(b"final___", key)
     for i, (m_len, ad_len) in enumerate(records):
-        tx = copy.deepcopy(started if i > 0 else empty)
-        rx = copy.deepcopy(tx)
+        if i == 1:
+            c = s.hex("ordered", h.hydro_session_encrypt(tx, pattern(33), adpat(7)))
+            assert h.hydro_session_decrypt(rx, c, adpat(7)) == pattern(33)
         s.num("m%d_len" % i, m_len)
         s.num("ad%d_len" % i, ad_len)
         c = s.hex("c%d" % i, h.hydro_session_encrypt_final(tx, pattern(m_len), adpat(ad_len)))
         assert rejected(h.hydro_session_decrypt, rx, c, adpat(ad_len))
+        assert rejected(h.hydro_session_decrypt_final, rx, flip(c, len(c) - 1), adpat(ad_len))
         assert h.hydro_session_decrypt_final(rx, c, adpat(ad_len)) == pattern(m_len)
 
 
@@ -231,8 +232,10 @@ def session_ratchet(s):
 @scenario
 def session_split(s):
     key = s.hex("key", h.hydro_keygen_deterministic(seed32(0x80)))
-    ini = h.hydro_session_split(h.hydro_session_init_key(b"split___", key), ROLE_INITIATOR)
-    res = h.hydro_session_split(h.hydro_session_init_key(b"split___", key), ROLE_RESPONDER)
+    a = h.hydro_session_init_key(b"split___", key)
+    b = h.hydro_session_init_key(b"split___", key)
+    ini = h.hydro_session_split(a, ROLE_INITIATOR)
+    res = h.hydro_session_split(b, ROLE_RESPONDER)
     assert ini.binding == res.binding
     s.hex("binding", ini.binding)
     s.hex("tx_out", h.hydro_session_squeeze(ini.tx, 32))
@@ -242,6 +245,7 @@ def session_split(s):
         ("r2i_0", res.tx, ini.rx, pattern(12), adpat(4)),
         ("i2r_1", ini.tx, res.rx, b"", b""),
         ("r2i_1", res.tx, ini.rx, b"", b""),
+        ("next", a, b, pattern(13), adpat(5)),
     ):
         c = s.hex(name, h.hydro_session_encrypt(tx, m, ad))
         assert h.hydro_session_decrypt(rx, c, ad) == m

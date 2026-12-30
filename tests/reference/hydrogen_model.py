@@ -361,14 +361,14 @@ def _marked_deck(session, block, trailer):
 
 
 def hydro_session_encrypt_final(session, m, ad):
-    c = deck_bo_encrypt(_marked_deck(session, b"", TRAILER_FINAL), m, ad)
-    session.deck = None
-    return c
+    session.deck = _marked_deck(session, b"", TRAILER_FINAL)
+    return hydro_session_encrypt(session, m, ad)
 
 
 def hydro_session_decrypt_final(session, c, ad):
-    m = deck_bo_decrypt(_marked_deck(session, b"", TRAILER_FINAL), c, ad)
-    session.deck = None
+    candidate = _marked_deck(session, b"", TRAILER_FINAL)
+    m = deck_bo_decrypt(candidate, c, ad)
+    session.deck = candidate
     return m
 
 
@@ -397,10 +397,10 @@ def hydro_session_ratchet(session):
 def hydro_session_split(session, role):
     require(session.is_keyed, "unkeyed session")
     require(role in (ROLE_INITIATOR, ROLE_RESPONDER), "role")
-    material = session.deck.duplex(b"", TRAILER_SPLIT, 96)
-    session.deck = None
+    material = session.deck.duplex(b"", TRAILER_SPLIT, 128)
+    session.deck = Session(material[96:], b"", True).deck
     i2r = Session(material[32:64], bytes([SUITE_ID, MODE_SPLIT_I2R]), True)
-    r2i = Session(material[64:], bytes([SUITE_ID, MODE_SPLIT_R2I]), True)
+    r2i = Session(material[64:96], bytes([SUITE_ID, MODE_SPLIT_R2I]), True)
     tx, rx = (i2r, r2i) if role == ROLE_INITIATOR else (r2i, i2r)
     return SessionPair(tx, rx, material[:32])
 
