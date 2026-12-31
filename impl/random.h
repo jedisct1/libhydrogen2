@@ -47,10 +47,14 @@ static int
 hydro_internal_rng_reseed(hydro_internal_rng *rng)
 {
 #if HYDRO_INTERNAL_RNG_HAS_SOURCE
-    uint8_t seed[HYDRO_SEEDBYTES];
-    int     ret;
+    const uint8_t zeros[HYDRO_SEEDBYTES] = { 0 };
+    uint8_t       seed[HYDRO_SEEDBYTES]  = { 0 };
+    int           ret;
 
     ret = hydro_internal_entropy(seed);
+    if (ret == 0 && hydro_internal_ct_equal(seed, zeros, sizeof seed) == 1U) {
+        ret = -1;
+    }
     if (ret != 0) {
         HYDRO_INTERNAL_WIPE_OBJECT(rng);
     } else if (rng->initialized == 1) {

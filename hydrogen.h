@@ -179,6 +179,7 @@ void  hydro_custom_abort(void);
  * Fills `seed` with 32 bytes from a good entropy source.
  *
  * It's called when the random number generator needs a seed, like in hydro_init() and hydro_random_reseed().
+ * A seed made of zeros is refused, even if this returns 0.
  *
  * @return 0 on success, and anything else on failure.
  */
