@@ -1736,8 +1736,8 @@ test_pwhash_misuse(void)
         CHECK_REFUSED(hydro_pwhash_verify(rec, i, "pass", 4, key, 20));
         CHECK_REFUSED(hydro_pwhash_verify_keyring(rec, i, "pass", 4, key, 1, 20));
         CHECK_REFUSED(hydro_pwhash_derive_static_key(out, rec, i, "pass", 4, ctx, key, 20));
-        CHECK_REFUSED(hydro_pwhash_reencrypt(rec, i, key, key));
-        CHECK_REFUSED(hydro_pwhash_upgrade(rec, i, key, 20));
+        CHECK_REFUSED(hydro_pwhash_reencrypt(&rec[sizeof rec - i], i, key, key));
+        CHECK_REFUSED(hydro_pwhash_upgrade(&rec[sizeof rec - i], i, key, 20));
         CHECK_REFUSED(hydro_pwhash_inspect(&info, rec, i, key, 1, 20));
     }
     set_context("arguments, that are checked before the length");
