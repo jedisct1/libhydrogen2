@@ -330,6 +330,7 @@ make_seed(uint8_t seed[HYDRO_SEEDBYTES], unsigned int n)
 #ifdef HYDRO_CUSTOM_RANDOM
 static unsigned int entropy_calls;
 static bool         entropy_fails;
+static bool         entropy_is_zero;
 
 int
 hydro_random_custom_fill(uint8_t seed[HYDRO_SEEDBYTES])
@@ -338,7 +339,9 @@ hydro_random_custom_fill(uint8_t seed[HYDRO_SEEDBYTES])
         return 1;
     }
     make_seed(seed, entropy_calls++);
-
+    if (entropy_is_zero) {
+        memset(seed, 0, HYDRO_SEEDBYTES);
+    }
     return 0;
 }
 #endif
@@ -2138,6 +2141,11 @@ test_drbg_failures(void)
     CHECK_ABORTS(NO_MISUSE, hydro_random_ratchet());
     CHECK_ABORTS(NO_MISUSE, hydro_random_reseed());
     entropy_fails = false;
+
+    entropy_is_zero = true;
+    CHECK(hydro_init() == -1);
+    CHECK_ABORTS(NO_MISUSE, hydro_random_reseed());
+    entropy_is_zero = false;
 
     check_first_call(FIRST_INIT);
     entropy_fails = true;
